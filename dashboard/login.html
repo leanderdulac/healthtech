@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Entrar — Painel Next2U Saúde</title>
+    <link rel="icon" href="favicon.ico?v=20260930a" sizes="any">
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=20260930a">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons+Round">
+    <link rel="stylesheet" href="style.css?v=20261130a">
+</head>
+<body>
+    <main class="app-container login-page">
+        <section class="card login-card" aria-labelledby="login-title">
+            <img class="brand-logo" src="next2u-saude-logo.png?v=20260929c" alt="Next2U Saúde">
+            <h1 id="login-title">Painel do servidor principal</h1>
+            <p class="section-desc">Entre com a sua conta Next2U para ver a frota de relógios e os detalhes dos aparelhos.</p>
+            <p id="login-message" class="login-message" role="status" hidden></p>
+            <a id="btn-login" class="btn btn-primary" href="/api/v1/ops/auth/login">
+                <span class="material-icons-round">login</span> Entrar
+            </a>
+            <p id="login-unavailable" class="feedback-text" hidden>O login ainda não está ativo neste servidor.</p>
+        </section>
+    </main>
+    <script src="login.js?v=20261130a"></script>
+</body>
+</html>

@@ -97,6 +97,23 @@ async def global_exception_handler(request: Request, exc: Exception):
         },
     )
 
+# Login do painel (Auth0). Com DASHBOARD_AUTH_MODE=off (padrão) nada muda.
+from src.security import dashboard_session as dashboard_session
+
+
+@app.middleware("http")
+async def dashboard_login_gate(request: Request, call_next):
+    """Em modo `required`, /dashboard/* sem sessão vai para a tela de login."""
+    path = request.url.path
+    if (
+        dashboard_session.auth_mode() == "required"
+        and dashboard_session.dashboard_path_requires_login(path)
+        and dashboard_session.principal_from_connection(request) is None
+    ):
+        return RedirectResponse(url=dashboard_session.LOGIN_PAGE, status_code=303)
+    return await call_next(request)
+
+
 # Montar diretório de frontend estático
 app.mount("/dashboard", StaticFiles(directory="dashboard"), name="dashboard")
 
@@ -179,6 +196,7 @@ class SearchQuery(BaseModel):
     n_results: int = 3
 
 
+from src.ops.dashboard_auth_routes import router as dashboard_auth_router
 from src.ops.dashboard_routes import router as dashboard_ops_router
 from src.ops.device_detail_routes import router as device_detail_router
 from src.ops.patients_routes import router as patients_router
@@ -187,6 +205,7 @@ from app.api.device_patient_overrides import router as device_patient_overrides_
 
 app.include_router(patients_router)
 app.include_router(dashboard_ops_router)
+app.include_router(dashboard_auth_router)
 app.include_router(device_detail_router)
 app.include_router(device_patient_overrides_router)
 
@@ -1004,9 +1023,13 @@ async def websocket_endpoint(
     websocket: WebSocket,
     api_key: Optional[str] = Query(default=None),
 ):
-    """Canal WebSocket. Auth via query ?api_key=... (browsers não enviam X-API-Key em WS)."""
+    """Canal WebSocket. Auth via query ?api_key=... (browsers não enviam X-API-Key em WS)
+    ou, com o login do painel ligado, pela sessão (cookie + Origin do painel)."""
     header_key = websocket.headers.get("x-api-key")
-    if not verify_api_key(api_key or header_key):
+    session = None if (api_key or header_key) else dashboard_session.principal_from_connection(websocket)
+    if session is not None and "wearables:read" not in session.session_scopes:
+        session = None
+    if session is None and not verify_api_key(api_key or header_key):
         await websocket.close(code=4401, reason="API key inválida ou ausente")
         return
 
