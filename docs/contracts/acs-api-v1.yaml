@@ -1,0 +1,907 @@
+# GERADO por scripts/generate_acs_openapi.py a partir de src/acs/routes.py (não editar à mão). DRAFT.
+openapi: 3.1.0
+info:
+  title: Next2U Core — API do ACS
+  description: 'DRAFT. Contrato da API do tablet ACS no HealthTech Core. Atrás de
+    ACS_API_ENABLED (desligada por padrão). Ver docs/contracts/ACS_API_V1.md. Autenticação:
+    Bearer (access token Auth0, audience da API ACS, papel `acs`). Mutações exigem
+    Idempotency-Key; PATCH de paciente exige If-Match: "{registry_version}".'
+  version: 1.0.0-draft
+paths:
+  /api/v1/acs/me:
+    get:
+      tags:
+      - acs
+      summary: Acs Me
+      operationId: acs_me_api_v1_acs_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeOut'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+  /api/v1/acs/patients:
+    get:
+      tags:
+      - acs
+      summary: Acs List Patients
+      operationId: acs_list_patients_api_v1_acs_patients_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 10000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+    post:
+      tags:
+      - acs
+      summary: Acs Create Patient
+      operationId: acs_create_patient_api_v1_acs_patients_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+      security:
+      - acsBearer: []
+  /api/v1/acs/patients/{patient_id}:
+    get:
+      tags:
+      - acs
+      summary: Acs Get Patient
+      operationId: acs_get_patient_api_v1_acs_patients__patient_id__get
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+    patch:
+      tags:
+      - acs
+      summary: Acs Update Patient
+      operationId: acs_update_patient_api_v1_acs_patients__patient_id__patch
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+      security:
+      - acsBearer: []
+  /api/v1/acs/agenda:
+    get:
+      tags:
+      - acs
+      summary: Acs Agenda
+      operationId: acs_agenda_api_v1_acs_agenda_get
+      parameters:
+      - name: from
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: From
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: To
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 10000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+  /api/v1/acs/visits:
+    post:
+      tags:
+      - acs
+      summary: Acs Create Visit
+      operationId: acs_create_visit_api_v1_acs_visits_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisitCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+      security:
+      - acsBearer: []
+  /api/v1/acs/visits/{visit_id}/start:
+    post:
+      tags:
+      - acs
+      summary: Acs Start Visit
+      operationId: acs_start_visit_api_v1_acs_visits__visit_id__start_post
+      parameters:
+      - name: visit_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Visit Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+      security:
+      - acsBearer: []
+  /api/v1/acs/visits/{visit_id}/complete:
+    post:
+      tags:
+      - acs
+      summary: Acs Complete Visit
+      operationId: acs_complete_visit_api_v1_acs_visits__visit_id__complete_post
+      parameters:
+      - name: visit_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Visit Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisitComplete'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+      security:
+      - acsBearer: []
+  /api/v1/acs/device-installations:
+    post:
+      tags:
+      - acs
+      summary: Acs Install Device
+      operationId: acs_install_device_api_v1_acs_device_installations_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstallationCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+      security:
+      - acsBearer: []
+  /api/v1/acs/device-installations/{installation_id}:
+    get:
+      tags:
+      - acs
+      summary: Acs Installation Status
+      operationId: acs_installation_status_api_v1_acs_device_installations__installation_id__get
+      parameters:
+      - name: installation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Installation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+  /api/v1/admin/acs/assignments:
+    put:
+      tags:
+      - admin
+      - acs
+      summary: Admin Set Acs Assignments
+      operationId: admin_set_acs_assignments_api_v1_admin_acs_assignments_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentsSet'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - adminApiKey: []
+components:
+  schemas:
+    AssignmentsSet:
+      properties:
+        auth0_sub:
+          type: string
+          maxLength: 200
+          minLength: 3
+          title: Auth0 Sub
+        assignments:
+          items:
+            $ref: '#/components/schemas/TerritoryOut'
+          type: array
+          maxItems: 50
+          title: Assignments
+      additionalProperties: false
+      type: object
+      required:
+      - auth0_sub
+      - assignments
+      title: AssignmentsSet
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    InstallationCreate:
+      properties:
+        patient_id:
+          type: string
+          maxLength: 64
+          minLength: 3
+          title: Patient Id
+        device_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Device Id
+        visit_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 3
+          - type: 'null'
+          title: Visit Id
+      additionalProperties: false
+      type: object
+      required:
+      - patient_id
+      - device_id
+      title: InstallationCreate
+    MeOut:
+      properties:
+        actor_ref:
+          type: string
+          title: Actor Ref
+        role:
+          type: string
+          const: acs
+          title: Role
+          default: acs
+        assignments:
+          items:
+            $ref: '#/components/schemas/TerritoryOut'
+          type: array
+          title: Assignments
+      type: object
+      required:
+      - actor_ref
+      - assignments
+      title: MeOut
+    PatientCreate:
+      properties:
+        display_name:
+          type: string
+          maxLength: 120
+          minLength: 2
+          title: Display Name
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 20
+            pattern: ^\+?[0-9]{8,15}$
+          - type: 'null'
+          title: Phone
+        caregiver_phone:
+          anyOf:
+          - type: string
+            maxLength: 20
+            pattern: ^\+?[0-9]{8,15}$
+          - type: 'null'
+          title: Caregiver Phone
+        programs:
+          items:
+            type: string
+          type: array
+          maxItems: 20
+          title: Programs
+        diseases:
+          items:
+            type: string
+          type: array
+          maxItems: 30
+          title: Diseases
+        isolation_social:
+          type: boolean
+          title: Isolation Social
+          default: false
+        municipality_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._:-]+$
+          title: Municipality Id
+        ubs_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._:-]+$
+          title: Ubs Id
+        microarea_id:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._:-]+$
+          title: Microarea Id
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - municipality_id
+      - ubs_id
+      - microarea_id
+      title: PatientCreate
+    PatientPatch:
+      properties:
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 2
+          - type: 'null'
+          title: Display Name
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 20
+            pattern: ^\+?[0-9]{8,15}$
+          - type: 'null'
+          title: Phone
+        caregiver_phone:
+          anyOf:
+          - type: string
+            maxLength: 20
+            pattern: ^\+?[0-9]{8,15}$
+          - type: 'null'
+          title: Caregiver Phone
+        programs:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 20
+          - type: 'null'
+          title: Programs
+        diseases:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 30
+          - type: 'null'
+          title: Diseases
+        isolation_social:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Isolation Social
+        municipality_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9._:-]+$
+          - type: 'null'
+          title: Municipality Id
+        ubs_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9._:-]+$
+          - type: 'null'
+          title: Ubs Id
+        microarea_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9._:-]+$
+          - type: 'null'
+          title: Microarea Id
+      additionalProperties: false
+      type: object
+      title: PatientPatch
+    TerritoryOut:
+      properties:
+        municipality_id:
+          type: string
+          title: Municipality Id
+        ubs_id:
+          type: string
+          title: Ubs Id
+        microarea_id:
+          type: string
+          title: Microarea Id
+      type: object
+      required:
+      - municipality_id
+      - ubs_id
+      - microarea_id
+      title: TerritoryOut
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    VisitComplete:
+      properties:
+        outcome:
+          type: string
+          enum:
+          - COMPLETED
+          - PATIENT_ABSENT
+          - REFUSED
+          - RESCHEDULE_REQUESTED
+          title: Outcome
+        report:
+          $ref: '#/components/schemas/VisitReport'
+      additionalProperties: false
+      type: object
+      required:
+      - outcome
+      title: VisitComplete
+    VisitCreate:
+      properties:
+        patient_id:
+          type: string
+          maxLength: 64
+          minLength: 3
+          title: Patient Id
+        scheduled_for:
+          type: string
+          format: date
+          title: Scheduled For
+        kind:
+          type: string
+          enum:
+          - ROUTINE
+          - FOLLOW_UP
+          - DEVICE_INSTALLATION
+          - POST_DISCHARGE
+          title: Kind
+          default: ROUTINE
+      additionalProperties: false
+      type: object
+      required:
+      - patient_id
+      - scheduled_for
+      title: VisitCreate
+    VisitReport:
+      properties:
+        observed_at:
+          anyOf:
+          - type: string
+            maxLength: 40
+          - type: 'null'
+          title: Observed At
+        notes:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Notes
+        checklist:
+          additionalProperties:
+            type: boolean
+          type: object
+          maxProperties: 40
+          title: Checklist
+        medication_adherence:
+          anyOf:
+          - type: string
+            enum:
+            - ADHERENT
+            - PARTIAL
+            - NOT_ADHERENT
+            - UNKNOWN
+          - type: 'null'
+          title: Medication Adherence
+        referral_needed:
+          type: boolean
+          title: Referral Needed
+          default: false
+      additionalProperties: false
+      type: object
+      title: VisitReport
+      description: Relatório mínimo. Texto livre limitado; sem campos de sinais vitais
+        (vêm do relógio).
+  securitySchemes:
+    APIKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    acsBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token Auth0 (RS256) emitido para a API do ACS via Authorization
+        Code + PKCE no app nativo.
+    adminApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key

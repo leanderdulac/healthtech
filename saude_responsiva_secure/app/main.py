@@ -190,6 +190,13 @@ def _create_secure_app() -> FastAPI:
         application.include_router(device_detail_router)
     except ImportError:
         logger.warning("Rotas /api/v1/patients e /ops/devices não carregadas (src.ops indisponível).")
+    try:
+        from src.acs.routes import include_acs_routes
+
+        if include_acs_routes(application):
+            logger.info("API do ACS montada (ACS_API_ENABLED=true).")
+    except ImportError:
+        logger.warning("API do ACS não carregada (src.acs indisponível).")
 
     return application
 
