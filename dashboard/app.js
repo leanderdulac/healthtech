@@ -48,6 +48,12 @@ document.addEventListener("DOMContentLoaded", () => {
         localStorage.setItem("api_key_trust", API_KEY_TRUST);
     }
     const fleetLogic = window.HealthtechFleetLogic || {};
+    // Login do painel (Auth0, sessão em cookie HttpOnly). Com o modo "off" nada muda.
+    let authMode = "off";
+    let sessionUser = null;
+    function hasCredential() {
+        return !!apiKey || !!sessionUser;
+    }
     
     let API_URL = `${protocol}//${host}`;
     let WS_HOST = host;
@@ -371,7 +377,7 @@ document.addEventListener("DOMContentLoaded", () => {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
         }
-        if (!apiKey) {
+        if (!hasCredential()) {
             return;
         }
         updateStatusIndicator("connecting");
@@ -409,7 +415,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ws.onclose = () => {
             updateStatusIndicator("disconnected");
-            if (!apiKey) return;
+            if (!hasCredential()) return;
             reconnectTimer = setTimeout(connectWebSocket, 3000);
         };
 
@@ -731,6 +737,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 cache: "no-store"
             });
             if (!res.ok) {
+                if (res.status === 401 && authMode === "required") {
+                    window.location.replace("/dashboard/login.html");
+                    return;
+                }
                 updateFleetPill("down");
                 return;
             }
@@ -757,19 +767,19 @@ document.addEventListener("DOMContentLoaded", () => {
     async function fetchDeviceDetail(deviceId) {
         const id = String(deviceId || "").trim();
         if (!id) {
-            return { ok: false, status: 404, hasKey: !!apiKey };
+            return { ok: false, status: 404, hasKey: hasCredential() };
         }
-        if (!apiKey) {
+        if (!hasCredential()) {
             return { ok: false, status: 401, hasKey: false };
         }
+        const headers = { Accept: "application/json" };
+        if (apiKey) headers["X-API-Key"] = apiKey;
         const res = await fetch(
             `${API_URL}/api/v1/ops/devices/${encodeURIComponent(id)}`,
             {
                 cache: "no-store",
-                headers: {
-                    Accept: "application/json",
-                    "X-API-Key": apiKey
-                }
+                credentials: "same-origin",
+                headers
             }
         );
         if (!res.ok) {
@@ -779,7 +789,57 @@ document.addEventListener("DOMContentLoaded", () => {
         return { ok: true, ...data, hasKey: true };
     }
 
+    function renderSessionHeader() {
+        const userBox = document.getElementById("header-user");
+        const userEmail = document.getElementById("header-user-email");
+        const loginBtn = document.getElementById("btn-login");
+        const keyBox = document.getElementById("api-key-box");
+        if (userBox) userBox.hidden = !sessionUser;
+        if (userEmail) userEmail.textContent = sessionUser ? `${sessionUser.email} (${sessionUser.role})` : "";
+        if (loginBtn) loginBtn.hidden = !!sessionUser || authMode === "off";
+        // Com login obrigatório a chave não passa mais pelo navegador.
+        if (keyBox) keyBox.hidden = authMode === "required";
+    }
+
+    async function loadSession() {
+        try {
+            const res = await fetch(`${API_URL}/api/v1/ops/auth/me`, {
+                cache: "no-store",
+                credentials: "same-origin"
+            });
+            if (!res.ok) return true;
+            const me = await res.json();
+            authMode = (me.auth && me.auth.mode) || "off";
+            sessionUser = me.authenticated ? { email: me.email || "", role: me.role || "" } : null;
+            if (authMode === "required" && !sessionUser) {
+                window.location.replace("/dashboard/login.html");
+                return false;
+            }
+        } catch (err) {
+            /* servidor sem a rota de login: segue no modo antigo */
+        }
+        renderSessionHeader();
+        return true;
+    }
+
+    const btnLogout = document.getElementById("btn-logout");
+    if (btnLogout) {
+        btnLogout.addEventListener("click", async () => {
+            try {
+                const res = await fetch(`${API_URL}/api/v1/ops/auth/logout`, {
+                    method: "POST",
+                    credentials: "same-origin"
+                });
+                const data = res.ok ? await res.json() : {};
+                window.location.href = data.logout_url || "/dashboard/login.html?saiu=1";
+            } catch (err) {
+                window.location.href = "/dashboard/login.html?saiu=1";
+            }
+        });
+    }
+
     async function bootstrapDashboard() {
+        if (!(await loadSession())) return;
         try {
             const res = await fetch(`${API_URL}/api/v1/ops/dashboard-bootstrap`, { cache: "no-store" });
             if (res.ok) {

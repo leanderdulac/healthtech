@@ -20,10 +20,32 @@ import os
 import secrets
 from typing import Callable, List, Optional, Set
 
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import APIKeyHeader
 
 logger = logging.getLogger(__name__)
+
+try:  # login do painel (opcional; não existe na imagem secure enxuta)
+    from src.security import dashboard_session as _dashboard_session
+except ImportError:  # pragma: no cover
+    _dashboard_session = None
+
+
+def _session_principal(conn):
+    """Sessão do painel (login Auth0) no lugar da chave, se o login estiver ligado."""
+    if _dashboard_session is None or conn is None:
+        return None
+    try:
+        return _dashboard_session.principal_from_connection(conn)
+    except Exception as exc:  # nunca derruba a rota por causa do login
+        logger.warning("Falha ao ler sessão do painel: %s", type(exc).__name__)
+        return None
+
+
+def _session_scopes(value):
+    if _dashboard_session is None:
+        return None
+    return _dashboard_session.session_scopes_of(value)
 
 API_KEY_HEADER_NAME = "X-API-Key"
 api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
@@ -126,6 +148,10 @@ def get_key_scopes(provided_key: Optional[str]) -> Set[str]:
     if not provided_key:
         return set()
 
+    session_scopes = _session_scopes(provided_key)
+    if session_scopes is not None:
+        return set(session_scopes)
+
     # Sem defaults hardcoded em produção: chave ausente no env = sem aquele escopo
     admin_key = (os.getenv("ADMIN_API_KEY") or os.getenv("API_KEY") or "").strip()
     ingest_key = (os.getenv("INGEST_API_KEY") or "").strip()
@@ -197,8 +223,11 @@ def require_scope(required_scope: str) -> Callable:
     - Se a chave for válida mas não possuir o escopo exigido -> 403 Forbidden
     """
     async def scope_dependency(
+        request: Request,
         x_api_key: Optional[str] = Security(api_key_header),
     ) -> str:
+        if not x_api_key:
+            x_api_key = _session_principal(request)
         if auth_disabled():
             return x_api_key or "dev_bypass_key"
 
@@ -295,8 +324,11 @@ def require_patient_access(required_scope: str = "wearables:read") -> Callable:
     """
     async def patient_dependency(
         patient_id: str,
+        request: Request,
         x_api_key: Optional[str] = Security(api_key_header),
     ) -> str:
+        if not x_api_key:
+            x_api_key = _session_principal(request)
         if auth_disabled():
             return x_api_key or "dev_bypass_key"
 

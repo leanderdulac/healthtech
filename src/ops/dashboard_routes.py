@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
+
+from src.security import dashboard_session
+
+try:
+    from app.security.auth import api_key_header, get_key_scopes
+except ImportError:  # pragma: no cover - execução sem pacote secure
+    from src.security.auth import api_key_header, get_key_scopes
 
 router = APIRouter(prefix="/api/v1/ops", tags=["ops-dashboard"])
 
@@ -34,10 +41,36 @@ def _public_device_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return {key: row.get(key) for key in _PUBLIC_DEVICE_FIELDS if key in row}
 
 
+async def fleet_viewer_gate(
+    request: Request,
+    x_api_key: Optional[str] = Security(api_key_header),
+) -> None:
+    """Frota pública só enquanto o login não for obrigatório.
+
+    Em `DASHBOARD_AUTH_MODE=required` exige sessão do painel com leitura ou
+    chave com `wearables:read` no header (scripts/next2u-web).
+    """
+    if dashboard_session.auth_mode() != "required":
+        return None
+    if x_api_key:
+        if "wearables:read" in get_key_scopes(x_api_key):
+            return None
+    else:
+        principal = dashboard_session.principal_from_connection(request)
+        if principal is not None and "wearables:read" in principal.session_scopes:
+            return None
+    raise HTTPException(
+        status_code=401,
+        detail="Entre no painel para ver a frota.",
+        headers={"WWW-Authenticate": "ApiKey"},
+    )
+
+
 @router.get("/dashboard-bootstrap")
 def dashboard_bootstrap() -> Dict[str, Any]:
     """Config pública do painel. Nunca inclui chave de API."""
     return {
+        "auth": dashboard_session.public_status(),
         "ok": True,
         "fleet_poll_ms": 2000,
         "page_size": 50,
@@ -48,7 +81,7 @@ def dashboard_bootstrap() -> Dict[str, Any]:
     }
 
 
-@router.get("/fleet-summary")
+@router.get("/fleet-summary", dependencies=[Depends(fleet_viewer_gate)])
 def fleet_summary(
     q: str = Query(default=""),
     online: Optional[bool] = Query(default=None),
