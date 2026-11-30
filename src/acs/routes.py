@@ -1,0 +1,294 @@
+"""Rotas /api/v1/acs/* (DRAFT). Montadas só com ACS_API_ENABLED=true.
+
+Mesmo montadas, cada rota revalida a flag (404 se desligada) antes de qualquer
+acesso a dados. Contrato: docs/contracts/acs-api-v1.yaml.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.acs import store
+from src.acs.auth import (
+    AcsPrincipal,
+    actor_ref_for_subject,
+    ensure_enabled,
+    get_acs_principal,
+)
+from src.acs.store import AcsError, CommandResult
+
+try:
+    from app.security.auth import mask_api_key, require_scope
+except ImportError:  # monólito
+    from src.security.auth import mask_api_key, require_scope
+
+router = APIRouter(prefix="/api/v1/acs", tags=["acs"], dependencies=[Depends(ensure_enabled)])
+admin_router = APIRouter(prefix="/api/v1/admin/acs", tags=["admin", "acs"], dependencies=[Depends(ensure_enabled)])
+
+TerritoryId = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+def _error(exc: AcsError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"error_code": exc.code, **exc.extra})
+
+
+def _command_response(result: CommandResult) -> JSONResponse:
+    headers = {"Idempotent-Replayed": "true"} if result.replayed else {}
+    return JSONResponse(status_code=result.status, content=result.body, headers=headers)
+
+
+def _run(principal: AcsPrincipal, key: str | None, operation: str, payload: Any, fn) -> JSONResponse:
+    try:
+        return _command_response(store.run_idempotent(principal, key, operation, payload, fn))
+    except AcsError as exc:
+        raise _error(exc) from exc
+
+
+# ------------------------------------------------------------------ modelos
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class TerritoryOut(BaseModel):
+    municipality_id: str
+    ubs_id: str
+    microarea_id: str
+
+
+class MeOut(BaseModel):
+    actor_ref: str
+    role: Literal["acs"] = "acs"
+    assignments: list[TerritoryOut]
+
+
+class PatientCreate(Strict):
+    display_name: str = Field(..., min_length=2, max_length=120)
+    phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+    caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+    programs: list[str] = Field(default_factory=list, max_length=20)
+    diseases: list[str] = Field(default_factory=list, max_length=30)
+    isolation_social: bool = False
+    municipality_id: str = TerritoryId
+    ubs_id: str = TerritoryId
+    microarea_id: str = TerritoryId
+
+
+class PatientPatch(Strict):
+    display_name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+    caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+    programs: list[str] | None = Field(default=None, max_length=20)
+    diseases: list[str] | None = Field(default=None, max_length=30)
+    isolation_social: bool | None = None
+    municipality_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    ubs_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    microarea_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class VisitCreate(Strict):
+    patient_id: str = Field(..., min_length=3, max_length=64)
+    scheduled_for: date
+    kind: Literal["ROUTINE", "FOLLOW_UP", "DEVICE_INSTALLATION", "POST_DISCHARGE"] = "ROUTINE"
+
+
+class VisitReport(Strict):
+    """Relatório mínimo. Texto livre limitado; sem campos de sinais vitais (vêm do relógio)."""
+
+    observed_at: str | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=2000)
+    checklist: dict[str, bool] = Field(default_factory=dict, max_length=40)
+    medication_adherence: Literal["ADHERENT", "PARTIAL", "NOT_ADHERENT", "UNKNOWN"] | None = None
+    referral_needed: bool = False
+
+
+class VisitComplete(Strict):
+    outcome: Literal["COMPLETED", "PATIENT_ABSENT", "REFUSED", "RESCHEDULE_REQUESTED"]
+    report: VisitReport = Field(default_factory=VisitReport)
+
+
+class InstallationCreate(Strict):
+    patient_id: str = Field(..., min_length=3, max_length=64)
+    device_id: str = Field(..., min_length=1, max_length=128)
+    visit_id: str | None = Field(default=None, min_length=3, max_length=64)
+
+
+class AssignmentsSet(Strict):
+    auth0_sub: str = Field(..., min_length=3, max_length=200)
+    assignments: list[TerritoryOut] = Field(..., max_length=50)
+
+
+# ------------------------------------------------------------------ identidade
+
+
+@router.get("/me", response_model=MeOut)
+def acs_me(principal: AcsPrincipal = Depends(get_acs_principal)):
+    return MeOut(
+        actor_ref=principal.actor_ref,
+        assignments=[TerritoryOut(**t.__dict__) for t in principal.assignments],
+    )
+
+
+# ------------------------------------------------------------------ pacientes
+
+
+@router.get("/patients")
+def acs_list_patients(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=10000),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    try:
+        items, total = store.list_patients(principal, limit, offset)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/patients/{patient_id}")
+def acs_get_patient(patient_id: str, response: Response, principal: AcsPrincipal = Depends(get_acs_principal)):
+    try:
+        patient = store.get_patient(principal, patient_id)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    response.headers["ETag"] = f'"{patient["registry_version"]}"'
+    return patient
+
+
+@router.post("/patients", status_code=201)
+def acs_create_patient(
+    body: PatientCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump()
+    return _run(principal, idempotency_key, "patient.create", data,
+                lambda conn: (201, store.create_patient(conn, principal, data)))
+
+
+def _parse_if_match(value: str | None) -> int:
+    raw = (value or "").strip().removeprefix("W/").strip('"')
+    if not raw.isdigit() or int(raw) < 1:
+        raise HTTPException(status_code=428, detail={"error_code": "ACS_IF_MATCH_REQUIRED"})
+    return int(raw)
+
+
+@router.patch("/patients/{patient_id}")
+def acs_update_patient(
+    patient_id: str,
+    body: PatientPatch,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    expected = _parse_if_match(if_match)
+    changes = body.model_dump(exclude_unset=True)
+    return _run(principal, idempotency_key, "patient.update", {"patient_id": patient_id, "expected": expected, "changes": changes},
+                lambda conn: (200, store.update_patient(conn, principal, patient_id, expected, changes)))
+
+
+# ------------------------------------------------------------------ agenda e visitas
+
+
+@router.get("/agenda")
+def acs_agenda(
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=10000),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    start = date_from or date.today()
+    end = date_to or (start + timedelta(days=7))
+    if end < start or (end - start).days > 62:
+        raise HTTPException(status_code=400, detail={"error_code": "ACS_AGENDA_RANGE_INVALID"})
+    try:
+        items, total = store.list_agenda(principal, start, end, limit, offset)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "from": start.isoformat(), "to": end.isoformat()}
+
+
+@router.post("/visits", status_code=201)
+def acs_create_visit(
+    body: VisitCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump(mode="json")
+    return _run(principal, idempotency_key, "visit.create", data,
+                lambda conn: (201, store.create_visit(conn, principal, body.patient_id, body.scheduled_for, body.kind)))
+
+
+@router.post("/visits/{visit_id}/start")
+def acs_start_visit(
+    visit_id: str,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    return _run(principal, idempotency_key, "visit.start", {"visit_id": visit_id},
+                lambda conn: (200, store.start_visit(conn, principal, visit_id)))
+
+
+@router.post("/visits/{visit_id}/complete")
+def acs_complete_visit(
+    visit_id: str,
+    body: VisitComplete,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump(mode="json")
+    return _run(principal, idempotency_key, "visit.complete", {"visit_id": visit_id, **data},
+                lambda conn: (200, store.complete_visit(conn, principal, visit_id, body.outcome, data["report"])))
+
+
+# ------------------------------------------------------------------ instalação do VE30
+
+
+@router.post("/device-installations", status_code=201)
+def acs_install_device(
+    body: InstallationCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump()
+    return _run(principal, idempotency_key, "device.install", data,
+                lambda conn: (201, store.create_installation(conn, principal, body.patient_id, body.device_id, body.visit_id)))
+
+
+@router.get("/device-installations/{installation_id}")
+def acs_installation_status(installation_id: str, principal: AcsPrincipal = Depends(get_acs_principal)):
+    try:
+        return store.get_installation(principal, installation_id)
+    except AcsError as exc:
+        raise _error(exc) from exc
+
+
+# ------------------------------------------------------------------ admin: lotação
+
+
+@admin_router.put("/assignments")
+def admin_set_acs_assignments(body: AssignmentsSet, api_key: str = Depends(require_scope("admin"))):
+    actor_ref = actor_ref_for_subject(body.auth0_sub.strip())
+    try:
+        saved = store.set_assignments(actor_ref, [a.model_dump() for a in body.assignments], f"admin:{mask_api_key(api_key)}")
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return {"actor_ref": actor_ref, "assignments": [t.__dict__ for t in saved]}
+
+
+def include_acs_routes(application) -> bool:
+    """Monta as rotas só com a flag ligada. Devolve True se montou."""
+    from src.acs.config import acs_enabled
+
+    if not acs_enabled():
+        return False
+    application.include_router(router)
+    application.include_router(admin_router)
+    return True

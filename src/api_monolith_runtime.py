@@ -208,6 +208,9 @@ app.include_router(dashboard_ops_router)
 app.include_router(dashboard_auth_router)
 app.include_router(device_detail_router)
 app.include_router(device_patient_overrides_router)
+from src.acs.routes import include_acs_routes  # noqa: E402
+
+include_acs_routes(app)  # só com ACS_API_ENABLED=true
 
 
 @app.get("/api/health")

@@ -18,7 +18,12 @@ audit_logger.setLevel(logging.INFO)
 
 
 def redact_subject_path(path: str) -> str:
-    """Tira o identificador cru que vem depois de /patient/."""
+    """Tira o identificador cru que vem depois de /patient/ (e /acs/patients/)."""
+    acs_marker = "/acs/patients/"
+    if acs_marker in path:
+        head, _, tail = path.partition(acs_marker)
+        _subject, sep, rest = tail.partition("/")
+        return head + acs_marker + "redigido" + (sep + rest if sep else "")
     marker = "/patient/"
     if marker not in path:
         return path
