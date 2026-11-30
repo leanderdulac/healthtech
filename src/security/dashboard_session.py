@@ -419,60 +419,30 @@ def verify_id_token(
     now: Optional[float] = None,
     leeway: int = 60,
 ) -> Dict[str, Any]:
-    """Valida RS256 + iss/aud/exp/iat/nonce. Levanta IdTokenError."""
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    """Valida RS256 + iss/aud/exp/iat/nonce. Levanta IdTokenError.
+
+    A verificação de assinatura e claims padrão fica em `src.security.oidc_jwt`
+    (compartilhada com a API do ACS); aqui sobra só o que é do ID token do painel.
+    """
+    from src.security.oidc_jwt import JwtVerificationError, verify_rs256_jwt
+
+    def _provider(force: bool) -> Mapping[str, Any]:
+        if jwks is not None:
+            return jwks
+        return _fetch_jwks(cfg, force=force)
 
     try:
-        header_b64, payload_b64, sig_b64 = id_token.split(".")
-        header = json.loads(_b64d(header_b64))
-        claims = json.loads(_b64d(payload_b64))
-        signature = _b64d(sig_b64)
-    except (ValueError, json.JSONDecodeError) as exc:
-        raise IdTokenError("ID token malformado") from exc
-    if header.get("alg") != "RS256":
-        raise IdTokenError("alg não permitido")
-
-    def _find_key(keys_doc: Mapping[str, Any]):
-        for key in keys_doc.get("keys", []):
-            if key.get("kid") == header.get("kid") and key.get("kty") == "RSA":
-                return key
-        return None
-
-    keys_doc = jwks if jwks is not None else _fetch_jwks(cfg)
-    jwk = _find_key(keys_doc)
-    if jwk is None and jwks is None:
-        jwk = _find_key(_fetch_jwks(cfg, force=True))
-    if jwk is None:
-        raise IdTokenError("kid desconhecido")
-    public_key = rsa.RSAPublicNumbers(
-        int.from_bytes(_b64d(jwk["e"]), "big"), int.from_bytes(_b64d(jwk["n"]), "big")
-    ).public_key()
-    try:
-        public_key.verify(
-            signature,
-            f"{header_b64}.{payload_b64}".encode("ascii"),
-            padding.PKCS1v15(),
-            hashes.SHA256(),
+        claims = verify_rs256_jwt(
+            id_token,
+            issuer=cfg.issuer,
+            audiences=[cfg.client_id],
+            jwks_provider=_provider,
+            now=now,
+            leeway=leeway,
+            expected_azp=cfg.client_id,
         )
-    except InvalidSignature as exc:
-        raise IdTokenError("assinatura inválida") from exc
-
-    now = now if now is not None else time.time()
-    if claims.get("iss") != cfg.issuer:
-        raise IdTokenError("iss inválido")
-    aud = claims.get("aud")
-    if not (aud == cfg.client_id or (isinstance(aud, list) and cfg.client_id in aud)):
-        raise IdTokenError("aud inválido")
-    if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != cfg.client_id:
-        raise IdTokenError("azp inválido")
-    exp = claims.get("exp")
-    if not isinstance(exp, (int, float)) or exp + leeway < now:
-        raise IdTokenError("token expirado")
-    iat = claims.get("iat")
-    if isinstance(iat, (int, float)) and iat - leeway > now:
-        raise IdTokenError("iat no futuro")
+    except JwtVerificationError as exc:
+        raise IdTokenError(str(exc)) from exc
     if not nonce or not hmac.compare_digest(str(claims.get("nonce") or ""), nonce):
         raise IdTokenError("nonce inválido")
     return claims
