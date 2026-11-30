@@ -1,8 +1,8 @@
 # Login de usuário no painel do servidor principal (Auth0)
 
 Status: **PR draft, desligado por padrão**. Nada muda no `healthtech-responsive`
-até alguém definir `DASHBOARD_AUTH_MODE` no Cloud Run. Nenhuma configuração do
-Auth0 nem do Secret Manager foi feita por este PR.
+até alguém definir `DASHBOARD_AUTH_MODE` no Cloud Run. Secrets criados em
+30/11/2026; app do Auth0 e env do Cloud Run ainda não.
 
 ## Como o painel autentica hoje
 
@@ -96,35 +96,56 @@ Criar **uma aplicação nova** (não reutilizar a do next2u-web):
   coloca `painel:admin`/`painel:leitura` em `https://higianext2u.com.br/roles`
   no ID token, a partir de Roles do Auth0.
 
-### 2. Secret Manager (`healthtech-gcp-2026`)
+### 2. Secret Manager (`healthtech-gcp-2026`) — **criados em 30/11/2026**
 
-| Secret novo | Conteúdo |
-| --- | --- |
-| `next2u-painel-auth0-client-id` | Client ID da aplicação nova |
-| `next2u-painel-auth0-client-secret` | Client Secret da aplicação nova |
-| `next2u-painel-session-secret` | `openssl rand -hex 32` |
+| Secret | Conteúdo | Estado |
+| --- | --- | --- |
+| `next2u-painel-auth0-client-id` | Client ID do app `Next2U Painel Core` | criado, **sem versão** até o app existir |
+| `next2u-painel-auth0-client-secret` | Client Secret do app | criado, **sem versão** até o app existir |
+| `next2u-painel-session-secret` | 32 bytes aleatórios (hex) | versão 1 ativa |
 
-O domínio pode reutilizar o secret existente `next2u-auth0-domain`.
+Os três dão `roles/secretmanager.secretAccessor` à service account do
+`healthtech-responsive` (`5794833455-compute@developer.gserviceaccount.com`).
 
-### 3. Cloud Run `healthtech-responsive`
+O domínio do Auth0 **não** usa o secret `next2u-auth0-domain` (ele é do
+next2u-web e só a SA do next2u-web lê). Vai como variável comum, porque não é
+segredo: `DASHBOARD_AUTH0_DOMAIN=dev-p77rvfq2qzt4y8qr.us.auth0.com`.
+
+Para criar o app e gravar client id/secret sem passar pelo terminal:
 
 ```
-DASHBOARD_AUTH_MODE=optional            # depois required
+auth0 login                              # navegador; o token da CLI expira
+scripts/setup_painel_auth0_app.sh        # cria o app e grava os 2 secrets
+scripts/setup_painel_auth0_app.sh --check
+```
+
+O script habilita o app só nas conexões que o next2u-web já usa. Signup no
+Auth0 é por **conexão** (afeta também o next2u-web); o script mostra o estado.
+Para barrar signup só no painel, uma Action `pre-user-registration` que negue
+quando `event.client.client_id` for o do painel.
+
+### 3. Cloud Run `healthtech-responsive` (decidido em 30/11/2026)
+
+```
+DASHBOARD_AUTH_MODE=optional            # required depois que as 3 contas funcionarem
 DASHBOARD_BASE_URL=https://healthtech-responsive-5794833455.us-central1.run.app
-AUTH0_DOMAIN=<secret next2u-auth0-domain>
-DASHBOARD_AUTH0_CLIENT_ID=<secret next2u-painel-auth0-client-id>
-DASHBOARD_AUTH0_CLIENT_SECRET=<secret next2u-painel-auth0-client-secret>
-DASHBOARD_SESSION_SECRET=<secret next2u-painel-session-secret>
-DASHBOARD_ADMIN_EMAILS=<e-mails admin>
-DASHBOARD_READ_EMAILS=<e-mails leitura>
+DASHBOARD_AUTH0_DOMAIN=dev-p77rvfq2qzt4y8qr.us.auth0.com
+DASHBOARD_ADMIN_EMAILS=leandro.mello@iainstituto.org.br
+DASHBOARD_READ_EMAILS=leandro.mello+enfermeira@iainstituto.org.br,leandro.mello+salaops@iainstituto.org.br
+DASHBOARD_AUTH0_CLIENT_ID      = secret next2u-painel-auth0-client-id:latest
+DASHBOARD_AUTH0_CLIENT_SECRET  = secret next2u-painel-auth0-client-secret:latest
+DASHBOARD_SESSION_SECRET       = secret next2u-painel-session-secret:latest
 ```
 
-A service account do serviço precisa de `roles/secretmanager.secretAccessor`
-nesses secrets. `DASHBOARD_BASE_URL` precisa ser exatamente a origem que as
-pessoas abrem no navegador (o teste de `Origin` usa ela).
+`leandro.mello+semacesso@…` fica fora das listas e é barrado. Domínio próprio
+(`painel.higianext2u.com.br`) fica para depois: exige novo callback/logout no
+Auth0 e trocar `DASHBOARD_BASE_URL`.
 
-Se `DASHBOARD_AUTH_MODE` estiver ligado sem a configuração completa, as rotas de
-login respondem 503 e o log diz quais **nomes** de variável faltam (nunca os valores).
+Tudo isso está em `deploy_painel_login.sh` (raiz do repo): `preflight`,
+`deploy` (build da main em revisão **sem tráfego** com tag `painel-login`),
+`smoke`, `promote`, `required`, `optional`, `off`, `rollback`. Só usa
+`--update-env-vars`/`--update-secrets`, então o resto do ambiente é preservado.
+Rodar só depois do ensaio do go-live e com o PR mesclado.
 
 ### 4. Ensaio sugerido (modo `optional`)
 
