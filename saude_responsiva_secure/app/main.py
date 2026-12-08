@@ -34,6 +34,7 @@ from app.api import (
     pilot,
     signal,
     wearables,
+    whatsapp_care,
 )
 from app.config import get_settings
 from app.security.auth import validate_api_keys_on_startup, validate_secret_salt
@@ -182,6 +183,7 @@ def _create_secure_app() -> FastAPI:
     application.include_router(device_patient_overrides.router)
     application.include_router(lgpd.router)
     application.include_router(clinical_rag.router)
+    application.include_router(whatsapp_care.router)
     try:
         from src.ops.patients_routes import router as patients_router
         from src.ops.device_detail_routes import router as device_detail_router
