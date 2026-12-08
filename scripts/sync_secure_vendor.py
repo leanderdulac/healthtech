@@ -63,6 +63,17 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "device_detail_routes.py",
         "device_patient_overrides.py",
     ),
+    # API do ACS (PR #46): só monta rotas com ACS_API_ENABLED=true.
+    "acs": (
+        "auth.py",
+        "config.py",
+        "routes.py",
+        "store.py",
+    ),
+    # Só o verificador RS256 usado pelo ACS (sem dashboard_session do painel).
+    "security": (
+        "oidc_jwt.py",
+    ),
 }
 
 # Dados vendidos para /app/data (o Dockerfile faz COPY _vendor_data/ /app/data/).
@@ -90,6 +101,10 @@ Fonte da verdade: src/clinical_intelligence/ e src/ops/
 
 VENDOR_PKG_INIT = {
     "clinical_rag": (ROOT / "src" / "clinical_rag" / "__init__.py").read_text(encoding="utf-8"),
+    "acs": '''"""Subset de src.acs (API do tablet ACS) embutido na imagem secure."""
+''',
+    "security": '''"""Subset de src.security embutido na imagem secure: só oidc_jwt."""
+''',
     "clinical_intelligence": '''"""Subset de clinical_intelligence embutido na imagem secure."""
 ''',
     "ops": '''"""Subset de src.ops embutido na imagem secure.

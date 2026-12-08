@@ -252,3 +252,61 @@ def test_secure_image_layout_rag_answers_with_citation_when_flag_on(tmp_path):
     result = _run_rag_smoke(tmp_path, "true")
     assert result.returncode == 0, result.stderr or result.stdout
     assert "rag-image-ok" in result.stdout
+
+
+_SECURE_IMAGE_ACS_SMOKE = r"""
+import os
+os.environ.setdefault("ENVIRONMENT", "development")
+os.environ.setdefault("AUTH_DISABLED", "false")
+os.environ.setdefault("APP_MODE", "secure")
+os.environ.setdefault("SECRET_SALT", "test-salt-not-for-production-use-32c")
+
+from app.config import get_settings
+get_settings.cache_clear()
+from app.main import create_app
+from fastapi.testclient import TestClient
+
+application = create_app()
+paths = set((application.openapi() or {}).get("paths") or {})
+enabled = os.environ.get("ACS_API_ENABLED") == "true"
+assert ("/api/v1/acs/me" in paths) is enabled, sorted(paths)
+client = TestClient(application)
+me = client.get("/api/v1/acs/me")
+if enabled:
+    # Sem Auth0 configurado/sem token: nunca 404 nem 200.
+    assert me.status_code in (401, 403, 503), (me.status_code, me.text)
+else:
+    assert me.status_code == 404, me.status_code
+assert "/api/v1/wearables/ingest" in paths
+print("secure-image-acs-ok", me.status_code)
+"""
+
+
+import pytest
+
+
+@pytest.mark.parametrize("flag", ["true", "false"])
+def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag):
+    app_root = tmp_path / "app"
+    shutil.copytree(VENDOR, app_root / "src")
+    shutil.copytree(SECURE_APP, app_root / "app")
+    env = os.environ.copy()
+    env.update(
+        PYTHONPATH=str(app_root),
+        ENVIRONMENT="development",
+        AUTH_DISABLED="false",
+        APP_MODE="secure",
+        ACS_API_ENABLED=flag,
+    )
+    for name in ("ACS_AUTH0_DOMAIN", "ACS_AUTH0_AUDIENCE", "AUTH0_DOMAIN", "DATABASE_URL"):
+        env.pop(name, None)
+    result = subprocess.run(
+        [sys.executable, "-c", _SECURE_IMAGE_ACS_SMOKE],
+        cwd=str(app_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "secure-image-acs-ok" in result.stdout
+    assert "src.acs indisponível" not in (result.stderr or "")
