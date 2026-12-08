@@ -1,0 +1,695 @@
+"""Persistência da API do ACS (PostgreSQL operacional; SQLite nos testes).
+
+Regras fixas deste módulo:
+- autorização territorial entra no WHERE ANTES de LIMIT/OFFSET e do COUNT;
+- todo comando mutável passa por `run_idempotent` (chave por ator + Idempotency-Key)
+  na MESMA transação da escrita;
+- auditoria em `acs_audit_events` com referências em hash; nada de PHI em log;
+- campos de cadastro e relatório de visita são cifrados (R8) quando a chave existe.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import (
+    Any,
+)
+
+from src.acs.auth import AcsPrincipal, Territory
+from src.ops.operational_patients import (
+    OperationalDbUnavailable,
+    _row_to_patient,
+    get_engine,
+)
+
+logger = logging.getLogger(__name__)
+
+IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+TERRITORY_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+VISIT_KINDS = ("ROUTINE", "FOLLOW_UP", "DEVICE_INSTALLATION", "POST_DISCHARGE")
+VISIT_OUTCOMES = ("COMPLETED", "PATIENT_ABSENT", "REFUSED", "RESCHEDULE_REQUESTED")
+
+_PATIENT_COLUMNS = (
+    "patient_id, display_name, phone, caregiver_phone, programs, diseases, "
+    "isolation_social, is_demo, municipality_id, ubs_id, microarea_id, registry_version, "
+    "created_at, updated_at"
+)
+_PATIENT_ORDER = "ORDER BY updated_at DESC, patient_id ASC"
+_VISIT_COLUMNS = (
+    "visit_id, patient_id, municipality_id, ubs_id, microarea_id, scheduled_for, kind, status, "
+    "started_at, completed_at, outcome, report, version, created_at, updated_at"
+)
+
+
+class AcsError(Exception):
+    def __init__(self, status: int, code: str, extra: dict[str, Any] | None = None):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.extra = extra or {}
+
+
+# ------------------------------------------------------------------ infraestrutura
+
+
+def _engine():
+    engine = get_engine()
+    if engine is None:
+        raise AcsError(503, "ACS_STORE_UNAVAILABLE")
+    return engine
+
+
+def _dialect(conn) -> str:
+    return conn.engine.dialect.name if hasattr(conn, "engine") else "postgresql"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+def _ts(conn, value: datetime | None = None) -> Any:
+    value = value or _now()
+    return value.isoformat() if _dialect(conn) == "sqlite" else value
+
+
+def _iso(value: Any) -> Any:
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _list_param(conn, values: Sequence[str]) -> Any:
+    return json.dumps(list(values)) if _dialect(conn) == "sqlite" else list(values)
+
+
+def ref_hash(kind: str, value: str) -> str:
+    """Referência opaca para auditoria/log (nunca o identificador cru)."""
+    return f"{kind}_" + hashlib.sha256(f"{kind}:{value}".encode()).hexdigest()[:24]
+
+
+def _crypto():
+    try:
+        from app.security import field_crypto  # type: ignore
+    except Exception:
+        return None
+    try:
+        return field_crypto if field_crypto.is_enabled() else None
+    except Exception:
+        return None
+
+
+def _seal(value: str | None, aad: str) -> str | None:
+    if value is None:
+        return None
+    crypto = _crypto()
+    return crypto.seal_text(value, aad=aad) if crypto else value
+
+
+def _open(value: Any, aad: str) -> Any:
+    if isinstance(value, str) and value.startswith("enc1:"):
+        crypto = _crypto()
+        if crypto is None:
+            raise AcsError(503, "ACS_FIELD_CRYPTO_UNAVAILABLE")
+        return crypto.open_text(value, aad=aad)
+    return value
+
+
+def _rows(result) -> list[dict[str, Any]]:
+    return [dict(r._mapping) for r in result.fetchall()]
+
+
+# ------------------------------------------------------------------ auditoria
+
+
+def _audit(conn, actor_ref: str, action: str, resource_type: str, resource_ref: str | None, outcome: str) -> None:
+    from sqlalchemy import text
+
+    conn.execute(
+        text(
+            "INSERT INTO acs_audit_events (event_id, occurred_at, actor_ref, action, resource_type, resource_ref, outcome) "
+            "VALUES (:id, :at, :actor, :action, :rtype, :rref, :outcome)"
+        ),
+        {
+            "id": str(uuid.uuid4()),
+            "at": _ts(conn),
+            "actor": actor_ref,
+            "action": action,
+            "rtype": resource_type,
+            "rref": resource_ref,
+            "outcome": outcome,
+        },
+    )
+    logger.info(
+        "acs_audit action=%s outcome=%s actor=%s resource=%s",
+        action, outcome, actor_ref[:12], (resource_ref or "-")[:20],
+    )
+
+
+def audit_standalone(actor_ref: str, action: str, resource_type: str, resource_ref: str | None, outcome: str) -> None:
+    with _engine().begin() as conn:
+        _audit(conn, actor_ref, action, resource_type, resource_ref, outcome)
+
+
+# ------------------------------------------------------------------ lotação (território)
+
+
+def _clean_territory(municipality_id: str, ubs_id: str, microarea_id: str) -> Territory:
+    values = [str(v or "").strip() for v in (municipality_id, ubs_id, microarea_id)]
+    if not all(TERRITORY_ID_RE.match(v) for v in values):
+        raise AcsError(400, "ACS_TERRITORY_INVALID")
+    return Territory(*values)
+
+
+def load_assignments(actor_ref: str) -> tuple[Territory, ...]:
+    from sqlalchemy import text
+
+    try:
+        with _engine().connect() as conn:
+            rows = _rows(conn.execute(
+                text(
+                    "SELECT municipality_id, ubs_id, microarea_id FROM acs_assignments "
+                    "WHERE actor_ref = :actor AND active = :active "
+                    "ORDER BY municipality_id, ubs_id, microarea_id"
+                ),
+                {"actor": actor_ref, "active": True},
+            ))
+    except AcsError:
+        raise
+    except Exception as exc:
+        logger.warning("acs_store assignments_unavailable type=%s", type(exc).__name__)
+        raise AcsError(503, "ACS_STORE_UNAVAILABLE") from exc
+    out = []
+    for r in rows:
+        try:
+            out.append(_clean_territory(r["municipality_id"], r["ubs_id"], r["microarea_id"]))
+        except AcsError:
+            continue  # linha inválida nunca amplia acesso
+    return tuple(out)
+
+
+def set_assignments(actor_ref: str, territories: Iterable[Mapping[str, str]], admin_ref: str) -> tuple[Territory, ...]:
+    """Admin: substitui a lotação ativa do ator (desativa as anteriores)."""
+    from sqlalchemy import text
+
+    cleaned = []
+    for t in territories:
+        cleaned.append(_clean_territory(t.get("municipality_id", ""), t.get("ubs_id", ""), t.get("microarea_id", "")))
+    unique = tuple(dict.fromkeys(cleaned))
+    with _engine().begin() as conn:
+        now = _ts(conn)
+        conn.execute(
+            text("UPDATE acs_assignments SET active = :off, updated_at = :now WHERE actor_ref = :actor"),
+            {"off": False, "now": now, "actor": actor_ref},
+        )
+        for t in unique:
+            updated = conn.execute(
+                text(
+                    "UPDATE acs_assignments SET active = :on, updated_at = :now "
+                    "WHERE actor_ref = :actor AND municipality_id = :m AND ubs_id = :u AND microarea_id = :a"
+                ),
+                {"on": True, "now": now, "actor": actor_ref, "m": t.municipality_id, "u": t.ubs_id, "a": t.microarea_id},
+            )
+            if not updated.rowcount:
+                conn.execute(
+                    text(
+                        "INSERT INTO acs_assignments (actor_ref, municipality_id, ubs_id, microarea_id, active, created_at, updated_at) "
+                        "VALUES (:actor, :m, :u, :a, :on, :now, :now)"
+                    ),
+                    {"actor": actor_ref, "m": t.municipality_id, "u": t.ubs_id, "a": t.microarea_id, "on": True, "now": now},
+                )
+        _audit(conn, admin_ref, "admin.assignments.set", "acs_assignment", actor_ref, "ok")
+    return unique
+
+
+def _territory_where(principal: AcsPrincipal, prefix: str = "") -> tuple[str, dict[str, Any]]:
+    """OR das lotações; sempre presente (principal sem lotação nunca chega aqui)."""
+    if not principal.assignments:
+        return "1 = 0", {}
+    parts, params = [], {}
+    for i, t in enumerate(principal.assignments):
+        parts.append(f"({prefix}municipality_id = :tm{i} AND {prefix}ubs_id = :tu{i} AND {prefix}microarea_id = :ta{i})")
+        params.update({f"tm{i}": t.municipality_id, f"tu{i}": t.ubs_id, f"ta{i}": t.microarea_id})
+    return "(" + " OR ".join(parts) + ")", params
+
+
+# ------------------------------------------------------------------ idempotência
+
+
+def payload_fingerprint(operation: str, payload: Any) -> str:
+    body = json.dumps({"op": operation, "payload": payload}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class CommandResult:
+    status: int
+    body: dict[str, Any]
+    replayed: bool = False
+
+
+def run_idempotent(
+    principal: AcsPrincipal,
+    idempotency_key: str | None,
+    operation: str,
+    payload: Any,
+    execute: Callable[[Any], tuple[int, dict[str, Any]]],
+) -> CommandResult:
+    """Executa `execute(conn)` uma única vez por (ator, Idempotency-Key).
+
+    - mesma chave + mesmo conteúdo => devolve a resposta gravada (replayed=True);
+    - mesma chave + conteúdo diferente => 409 ACS_IDEMPOTENCY_KEY_REUSED;
+    - erro em `execute` desfaz a escrita E a reserva da chave (cliente pode corrigir e repetir).
+    """
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    key = (idempotency_key or "").strip()
+    if not IDEMPOTENCY_KEY_RE.match(key):
+        raise AcsError(400, "ACS_IDEMPOTENCY_KEY_REQUIRED")
+    fingerprint = payload_fingerprint(operation, payload)
+    engine = _engine()
+
+    def _replay(conn) -> CommandResult | None:
+        row = conn.execute(
+            text(
+                "SELECT operation, request_fingerprint, status_code, response FROM acs_idempotency "
+                "WHERE actor_ref = :actor AND idem_key = :key"
+            ),
+            {"actor": principal.actor_ref, "key": key},
+        ).fetchone()
+        if row is None:
+            return None
+        m = dict(row._mapping)
+        if m["operation"] != operation or m["request_fingerprint"] != fingerprint:
+            raise AcsError(409, "ACS_IDEMPOTENCY_KEY_REUSED")
+        body = json.loads(_open(m["response"], "acs_idempotency.response"))
+        return CommandResult(status=int(m["status_code"]), body=body, replayed=True)
+
+    with engine.connect() as conn:
+        existing = _replay(conn)
+    if existing:
+        return existing
+
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO acs_idempotency (actor_ref, idem_key, operation, request_fingerprint, status_code, response, created_at) "
+                    "VALUES (:actor, :key, :op, :fp, 0, '', :now)"
+                ),
+                {"actor": principal.actor_ref, "key": key, "op": operation, "fp": fingerprint, "now": _ts(conn)},
+            )
+            status_code, body = execute(conn)
+            conn.execute(
+                text(
+                    "UPDATE acs_idempotency SET status_code = :status, response = :resp "
+                    "WHERE actor_ref = :actor AND idem_key = :key"
+                ),
+                {
+                    "status": status_code,
+                    "resp": _seal(json.dumps(body, default=str, separators=(",", ":")), "acs_idempotency.response"),
+                    "actor": principal.actor_ref,
+                    "key": key,
+                },
+            )
+            return CommandResult(status=status_code, body=body)
+    except IntegrityError:
+        # Corrida: outra requisição com a mesma chave confirmou antes.
+        with engine.connect() as conn:
+            existing = _replay(conn)
+        if existing:
+            return existing
+        raise AcsError(409, "ACS_COMMAND_IN_PROGRESS")
+
+
+# ------------------------------------------------------------------ pacientes
+
+
+def _patient_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    patient = _row_to_patient(row)
+    patient["microarea_id"] = row.get("microarea_id")
+    patient["registry_version"] = int(row.get("registry_version") or 1)
+    return patient
+
+
+def list_patients(principal: AcsPrincipal, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+    from sqlalchemy import text
+
+    where, params = _territory_where(principal)
+    try:
+        with _engine().connect() as conn:
+            total = int(conn.execute(text(f"SELECT COUNT(*) FROM enrollments WHERE {where}"), params).scalar_one())
+            rows = _rows(conn.execute(
+                text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE {where} {_PATIENT_ORDER} LIMIT :limit OFFSET :offset"),
+                {**params, "limit": int(limit), "offset": int(offset)},
+            ))
+    except (AcsError, OperationalDbUnavailable):
+        raise
+    except Exception as exc:
+        logger.warning("acs_store list_patients_failed type=%s", type(exc).__name__)
+        raise AcsError(503, "ACS_STORE_UNAVAILABLE") from exc
+    return [_patient_from_row(r) for r in rows], total
+
+
+def _visible_patient(conn, principal: AcsPrincipal, patient_id: str) -> dict[str, Any] | None:
+    from sqlalchemy import text
+
+    where, params = _territory_where(principal)
+    row = conn.execute(
+        text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE patient_id = :pid AND {where}"),
+        {**params, "pid": patient_id},
+    ).fetchone()
+    return dict(row._mapping) if row else None
+
+
+def get_patient(principal: AcsPrincipal, patient_id: str) -> dict[str, Any]:
+    with _engine().connect() as conn:
+        row = _visible_patient(conn, principal, patient_id)
+    if row is None:
+        # 404 para "não existe" e "fora do território": não confirma existência.
+        raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
+    return _patient_from_row(row)
+
+
+_PATIENT_TEXT_FIELDS = ("display_name", "phone", "caregiver_phone")
+
+
+def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for f in _PATIENT_TEXT_FIELDS:
+        if f in data:
+            values[f] = _seal(data[f], f"enrollment.{f}") if data[f] is not None else None
+    if "programs" in data:
+        values["programs"] = _list_param(conn, data["programs"] or [])
+    if "diseases" in data:
+        values["diseases"] = _list_param(conn, [_seal(d, "enrollment.diseases") for d in (data["diseases"] or [])])
+    if "isolation_social" in data:
+        values["isolation_social"] = bool(data["isolation_social"])
+    return values
+
+
+def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    territory = _clean_territory(data.get("municipality_id", ""), data.get("ubs_id", ""), data.get("microarea_id", ""))
+    if not principal.covers(territory.municipality_id, territory.ubs_id, territory.microarea_id):
+        raise AcsError(403, "ACS_TERRITORY_FORBIDDEN")
+    patient_id = f"PAT-{uuid.uuid4().hex[:20].upper()}"
+    now = _ts(conn)
+    values = _patient_values(conn, data)
+    values.update({
+        "patient_id": patient_id,
+        "is_demo": bool(data.get("is_demo", False)),
+        "municipality_id": territory.municipality_id,
+        "ubs_id": territory.ubs_id,
+        "microarea_id": territory.microarea_id,
+        "registry_version": 1,
+        "created_at": now,
+        "updated_at": now,
+    })
+    for f in ("programs", "diseases"):
+        values.setdefault(f, _list_param(conn, []))
+    values.setdefault("isolation_social", False)
+    cols = ", ".join(values)
+    conn.execute(text(f"INSERT INTO enrollments ({cols}) VALUES ({', '.join(':' + c for c in values)})"), values)
+    _audit(conn, principal.actor_ref, "patient.create", "patient", ref_hash("pat", patient_id), "ok")
+    row = _visible_patient(conn, principal, patient_id)
+    assert row is not None
+    return _patient_from_row(row)
+
+
+def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_version: int, changes: Mapping[str, Any]) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    current = _visible_patient(conn, principal, patient_id)
+    if current is None:
+        raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
+    current_version = int(current.get("registry_version") or 1)
+    if current_version != expected_version:
+        raise AcsError(409, "ACS_REGISTRY_VERSION_CONFLICT", {"current": _patient_from_row(current)})
+    values = _patient_values(conn, changes)
+    if any(k in changes for k in ("municipality_id", "ubs_id", "microarea_id")):
+        target = _clean_territory(
+            changes.get("municipality_id", current["municipality_id"]),
+            changes.get("ubs_id", current["ubs_id"]),
+            changes.get("microarea_id", current["microarea_id"]),
+        )
+        if not principal.covers(target.municipality_id, target.ubs_id, target.microarea_id):
+            raise AcsError(403, "ACS_TERRITORY_FORBIDDEN")
+        values.update({"municipality_id": target.municipality_id, "ubs_id": target.ubs_id, "microarea_id": target.microarea_id})
+    if not values:
+        raise AcsError(400, "ACS_EMPTY_PATCH")
+    where, params = _territory_where(principal)
+    sets = ", ".join(f"{c} = :{c}" for c in values)
+    result = conn.execute(
+        text(
+            f"UPDATE enrollments SET {sets}, registry_version = :next_version, updated_at = :now "
+            f"WHERE patient_id = :pid AND registry_version = :expected AND {where}"
+        ),
+        {**values, **params, "pid": patient_id, "expected": expected_version, "next_version": expected_version + 1, "now": _ts(conn)},
+    )
+    if result.rowcount != 1:
+        fresh = _visible_patient(conn, principal, patient_id)
+        raise AcsError(409, "ACS_REGISTRY_VERSION_CONFLICT", {"current": _patient_from_row(fresh) if fresh else None})
+    _audit(conn, principal.actor_ref, "patient.update", "patient", ref_hash("pat", patient_id), "ok")
+    row = conn.execute(text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE patient_id = :pid"), {"pid": patient_id}).fetchone()
+    return _patient_from_row(dict(row._mapping))
+
+
+# ------------------------------------------------------------------ agenda e visitas
+
+
+def _visit_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    report = row.get("report")
+    opened = None
+    if report:
+        opened = json.loads(_open(report, "acs_visit.report"))
+    scheduled = row.get("scheduled_for")
+    return {
+        "visit_id": row["visit_id"],
+        "patient_id": row["patient_id"],
+        "municipality_id": row["municipality_id"],
+        "ubs_id": row["ubs_id"],
+        "microarea_id": row["microarea_id"],
+        "scheduled_for": scheduled.isoformat() if hasattr(scheduled, "isoformat") else scheduled,
+        "kind": row["kind"],
+        "status": row["status"],
+        "started_at": _iso(row.get("started_at")),
+        "completed_at": _iso(row.get("completed_at")),
+        "outcome": row.get("outcome"),
+        "report": opened,
+        "version": int(row.get("version") or 1),
+        "created_at": _iso(row.get("created_at")),
+        "updated_at": _iso(row.get("updated_at")),
+    }
+
+
+def list_agenda(principal: AcsPrincipal, date_from: date, date_to: date, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+    from sqlalchemy import text
+
+    where, params = _territory_where(principal)
+    params = {**params, "dfrom": date_from.isoformat(), "dto": date_to.isoformat()}
+    clause = f"{where} AND scheduled_for >= :dfrom AND scheduled_for <= :dto"
+    with _engine().connect() as conn:
+        total = int(conn.execute(text(f"SELECT COUNT(*) FROM acs_visits WHERE {clause}"), params).scalar_one())
+        rows = _rows(conn.execute(
+            text(f"SELECT {_VISIT_COLUMNS} FROM acs_visits WHERE {clause} ORDER BY scheduled_for ASC, visit_id ASC LIMIT :limit OFFSET :offset"),
+            {**params, "limit": int(limit), "offset": int(offset)},
+        ))
+    return [_visit_from_row(r) for r in rows], total
+
+
+def _visible_visit(conn, principal: AcsPrincipal, visit_id: str) -> dict[str, Any] | None:
+    from sqlalchemy import text
+
+    where, params = _territory_where(principal)
+    row = conn.execute(
+        text(f"SELECT {_VISIT_COLUMNS} FROM acs_visits WHERE visit_id = :vid AND {where}"),
+        {**params, "vid": visit_id},
+    ).fetchone()
+    return dict(row._mapping) if row else None
+
+
+def create_visit(conn, principal: AcsPrincipal, patient_id: str, scheduled_for: date, kind: str) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    if kind not in VISIT_KINDS:
+        raise AcsError(400, "ACS_VISIT_KIND_INVALID")
+    patient = _visible_patient(conn, principal, patient_id)
+    if patient is None:
+        raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
+    visit_id = f"VIS-{uuid.uuid4().hex[:20].upper()}"
+    now = _ts(conn)
+    conn.execute(
+        text(
+            "INSERT INTO acs_visits (visit_id, patient_id, municipality_id, ubs_id, microarea_id, scheduled_for, kind, status, "
+            "version, created_by, created_at, updated_at) VALUES "
+            "(:vid, :pid, :m, :u, :a, :sched, :kind, 'SCHEDULED', 1, :actor, :now, :now)"
+        ),
+        {
+            "vid": visit_id, "pid": patient_id, "m": patient["municipality_id"], "u": patient["ubs_id"],
+            "a": patient["microarea_id"], "sched": scheduled_for.isoformat(), "kind": kind,
+            "actor": principal.actor_ref, "now": now,
+        },
+    )
+    _audit(conn, principal.actor_ref, "visit.create", "visit", ref_hash("vis", visit_id), "ok")
+    return _visit_from_row(_visible_visit(conn, principal, visit_id) or {})
+
+
+def _transition(conn, principal: AcsPrincipal, visit_id: str, allowed_from: Sequence[str], sets: dict[str, Any], action: str) -> dict[str, Any]:
+    from sqlalchemy import text
+
+    current = _visible_visit(conn, principal, visit_id)
+    if current is None:
+        raise AcsError(404, "ACS_VISIT_NOT_FOUND")
+    if current["status"] not in allowed_from:
+        raise AcsError(409, "ACS_VISIT_STATE_CONFLICT", {"status": current["status"]})
+    where, params = _territory_where(principal)
+    assignments = ", ".join(f"{k} = :set_{k}" for k in sets)
+    result = conn.execute(
+        text(
+            f"UPDATE acs_visits SET {assignments}, version = version + 1, updated_at = :now "
+            f"WHERE visit_id = :vid AND version = :version AND {where}"
+        ),
+        {**{f"set_{k}": v for k, v in sets.items()}, **params, "vid": visit_id, "version": current["version"], "now": _ts(conn)},
+    )
+    if result.rowcount != 1:
+        raise AcsError(409, "ACS_VISIT_STATE_CONFLICT")
+    _audit(conn, principal.actor_ref, action, "visit", ref_hash("vis", visit_id), "ok")
+    return _visit_from_row(_visible_visit(conn, principal, visit_id) or {})
+
+
+def start_visit(conn, principal: AcsPrincipal, visit_id: str) -> dict[str, Any]:
+    return _transition(conn, principal, visit_id, ("SCHEDULED",), {"status": "IN_PROGRESS", "started_at": _ts(conn)}, "visit.start")
+
+
+def complete_visit(conn, principal: AcsPrincipal, visit_id: str, outcome: str, report: Mapping[str, Any]) -> dict[str, Any]:
+    if outcome not in VISIT_OUTCOMES:
+        raise AcsError(400, "ACS_VISIT_OUTCOME_INVALID")
+    sealed = _seal(json.dumps(dict(report), sort_keys=True, separators=(",", ":"), default=str), "acs_visit.report")
+    return _transition(
+        conn, principal, visit_id, ("SCHEDULED", "IN_PROGRESS"),
+        {"status": "COMPLETED", "completed_at": _ts(conn), "outcome": outcome, "report": sealed},
+        "visit.complete",
+    )
+
+
+# ------------------------------------------------------------------ instalação do VE30
+
+
+def create_installation(conn, principal: AcsPrincipal, patient_id: str, device_id: str, visit_id: str | None) -> dict[str, Any]:
+    """Vínculo relógio↔paciente feito pelo ACS (permissão própria, sem chave admin).
+
+    Não toma aparelho já vinculado a OUTRO paciente: isso continua exigindo admin.
+    """
+    from sqlalchemy import text
+
+    from src.ops import device_patient_overrides as overrides
+
+    patient = _visible_patient(conn, principal, patient_id)
+    if patient is None:
+        raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
+    key = overrides.normalize_device_id(device_id)
+    if not key or len(key) > 128:
+        raise AcsError(400, "ACS_DEVICE_ID_INVALID")
+    if visit_id is not None and _visible_visit(conn, principal, visit_id) is None:
+        raise AcsError(404, "ACS_VISIT_NOT_FOUND")
+    existing = overrides.get_override(key)
+    if existing and existing.get("patient_id") not in (None, patient_id):
+        _audit(conn, principal.actor_ref, "device.install", "device", ref_hash("dev", key), "conflict")
+        raise AcsError(409, "ACS_DEVICE_BOUND_TO_OTHER_PATIENT")
+    installation_id = f"INS-{uuid.uuid4().hex[:20].upper()}"
+    installed_at = _now()
+    conn.execute(
+        text(
+            "INSERT INTO acs_device_installations (installation_id, patient_id, device_ref, device_id, visit_id, "
+            "municipality_id, ubs_id, microarea_id, installed_at, installed_by) VALUES "
+            "(:iid, :pid, :dref, :dev, :vid, :m, :u, :a, :at, :actor)"
+        ),
+        {
+            "iid": installation_id, "pid": patient_id, "dref": ref_hash("dev", key),
+            "dev": _seal(key, "acs_installation.device_id"), "vid": visit_id,
+            "m": patient["municipality_id"], "u": patient["ubs_id"], "a": patient["microarea_id"],
+            "at": _ts(conn, installed_at), "actor": principal.actor_ref,
+        },
+    )
+    overrides.upsert_override(
+        device_id=key, patient_id=patient_id, created_by=f"acs:{principal.actor_ref[:16]}", motivo="acs_installation",
+    )
+    _audit(conn, principal.actor_ref, "device.install", "device", ref_hash("dev", key), "ok")
+    return {
+        "installation_id": installation_id,
+        "patient_id": patient_id,
+        "visit_id": visit_id,
+        "installed_at": installed_at.isoformat(),
+        "first_reading": {"status": "AWAITING_FIRST_READING", "first_reading_at": None},
+    }
+
+
+def _default_reading_probe(patient_id: str) -> Mapping[str, Any] | None:
+    try:
+        from app.services import durable_readings  # type: ignore
+    except Exception:
+        return None
+    try:
+        return durable_readings.get_latest(patient_id)
+    except Exception:
+        return None
+
+
+reading_probe: Callable[[str], Mapping[str, Any] | None] = _default_reading_probe
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return None
+
+
+def get_installation(principal: AcsPrincipal, installation_id: str) -> dict[str, Any]:
+    """Confirma a primeira leitura do relógio instalado. Não devolve sinais vitais."""
+    from sqlalchemy import text
+
+    from src.ops.device_patient_overrides import normalize_device_id
+
+    where, params = _territory_where(principal)
+    with _engine().connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT installation_id, patient_id, device_id, visit_id, installed_at FROM acs_device_installations "
+                f"WHERE installation_id = :iid AND {where}"
+            ),
+            {**params, "iid": installation_id},
+        ).fetchone()
+    if row is None:
+        raise AcsError(404, "ACS_INSTALLATION_NOT_FOUND")
+    m = dict(row._mapping)
+    installed_at = _parse_dt(m["installed_at"])
+    device_key = normalize_device_id(_open(m["device_id"], "acs_installation.device_id"))
+    latest = reading_probe(m["patient_id"]) or {}
+    reading_at = _parse_dt(latest.get("measured_at") or latest.get("received_at") or latest.get("timestamp"))
+    reading_device = normalize_device_id(str(latest.get("device_id") or ""))
+    confirmed = bool(
+        reading_at and installed_at and reading_at >= installed_at and (not reading_device or reading_device == device_key)
+    )
+    return {
+        "installation_id": m["installation_id"],
+        "patient_id": m["patient_id"],
+        "visit_id": m.get("visit_id"),
+        "installed_at": installed_at.isoformat() if installed_at else None,
+        "first_reading": {
+            "status": "CONFIRMED" if confirmed else "AWAITING_FIRST_READING",
+            "first_reading_at": reading_at.isoformat() if confirmed and reading_at else None,
+        },
+    }
