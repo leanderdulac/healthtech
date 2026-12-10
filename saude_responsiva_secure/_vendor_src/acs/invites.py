@@ -38,6 +38,7 @@ from src.acs.config import (
     invite_default_ttl_hours,
     invite_email_delivery,
     invites_enabled,
+    territory_catalog_json,
 )
 from src.acs.store import UTC, AcsError
 
@@ -390,3 +391,101 @@ def login_gate(actor_ref: str) -> str | None:
     with _GATE_LOCK:
         _GATE_CACHE[actor_ref] = now_mono + _GATE_TTL
     return None
+
+
+# ------------------------------------------------------------------ catálogo de territórios (somente leitura)
+
+_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+
+
+def _label(value: Any) -> str | None:
+    if isinstance(value, str):
+        value = value.strip()
+        if value and len(value) <= 120 and not re.search(r"[\x00-\x1f]", value):
+            return value
+    return None
+
+
+def _catalog_names() -> dict[str, Any]:
+    """Nomes opcionais vindos de ACS_TERRITORY_CATALOG_JSON; entrada inválida é ignorada."""
+    raw = territory_catalog_json()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        logger.warning("acs_territories catalog_json_invalid")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def list_territories() -> dict[str, Any]:
+    """Árvore município → UBS → microárea com IDs realmente usados no Core.
+
+    Fontes: cadastro de pacientes (`enrollments`, só os IDs territoriais, sem nenhum dado
+    do paciente), lotações ativas (`acs_assignments`) e o catálogo opcional de nomes.
+    O nome é `null` quando não há rótulo; a tela mostra o ID nesse caso.
+    """
+    from sqlalchemy import text
+
+    pairs: set[tuple[str, str, str | None]] = set()
+    with store._engine().connect() as conn:
+        for row in store._rows(conn.execute(text(
+            "SELECT DISTINCT municipality_id, ubs_id, microarea_id FROM enrollments "
+            "WHERE municipality_id IS NOT NULL AND ubs_id IS NOT NULL"
+        ))):
+            pairs.add((row["municipality_id"], row["ubs_id"], row.get("microarea_id")))
+        for row in store._rows(conn.execute(text(
+            "SELECT DISTINCT municipality_id, ubs_id, microarea_id FROM acs_assignments WHERE active = :active"
+        ), {"active": True})):
+            pairs.add((row["municipality_id"], row["ubs_id"], row["microarea_id"]))
+
+    names = _catalog_names()
+    tree: dict[str, dict[str, set[str]]] = {}
+
+    def add(m: str, u: str | None, a: str | None) -> None:
+        if not _ID_RE.match(str(m)):
+            return
+        units = tree.setdefault(m, {})
+        if u is None or not _ID_RE.match(str(u)):
+            return
+        micro = units.setdefault(u, set())
+        if a is not None and _ID_RE.match(str(a)):
+            micro.add(a)
+
+    for m, u, a in pairs:
+        add(str(m), str(u), None if a is None else str(a))
+    for m, entry in names.items():
+        if not isinstance(entry, dict):
+            continue
+        add(str(m), None, None)
+        for u, uentry in (entry.get("ubs") or {}).items() if isinstance(entry.get("ubs"), dict) else []:
+            add(str(m), str(u), None)
+            micros = uentry.get("microareas") if isinstance(uentry, dict) else None
+            for a in (micros or {}) if isinstance(micros, dict) else []:
+                add(str(m), str(u), str(a))
+
+    def _dict(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    def name_of(m: str, u: str | None = None, a: str | None = None) -> str | None:
+        entry = _dict(names.get(m))
+        if u is None:
+            return _label(entry.get("name"))
+        unit = _dict(_dict(entry.get("ubs")).get(u))
+        if a is None:
+            return _label(unit.get("name"))
+        micro = _dict(unit.get("microareas")).get(a)
+        return _label(micro.get("name") if isinstance(micro, dict) else micro)
+
+    municipalities = []
+    for m in sorted(tree):
+        units = []
+        for u in sorted(tree[m]):
+            units.append({
+                "id": u,
+                "name": name_of(m, u),
+                "microareas": [{"id": a, "name": name_of(m, u, a)} for a in sorted(tree[m][u])],
+            })
+        municipalities.append({"id": m, "name": name_of(m), "ubs": units})
+    return {"municipalities": municipalities}

@@ -37,6 +37,15 @@ def invite_email_delivery() -> bool:
     return _flag("ACS_INVITE_EMAIL_DELIVERY")
 
 
+def territory_catalog_json() -> str:
+    """Catálogo opcional de NOMES de território (não há tabela de nomes no Core).
+
+    JSON: {"<municipio_id>": {"name": "...", "ubs": {"<ubs_id>": {"name": "...",
+    "microareas": {"<microarea_id>": "nome"}}}}}. Só rótulos e IDs; nenhum dado de paciente.
+    """
+    return _env("ACS_TERRITORY_CATALOG_JSON")
+
+
 INVITE_TTL_MIN_HOURS = 1
 INVITE_TTL_MAX_HOURS = 168  # 7 dias
 

@@ -542,3 +542,54 @@ def test_apply_migration_script_refuses_without_confirm(monkeypatch, capsys):
     stmts = mod.statements((MIGRATIONS / "009_acs_invites.sql").read_text(encoding="utf-8"))
     assert len(stmts) == 4 and all("IF NOT EXISTS" in s for s in stmts)
     assert not any("DROP" in s.upper() for s in stmts)
+
+
+# ------------------------------------------------------------------ catálogo de territórios
+
+
+def test_territories_requires_admin_and_flag(inv_env, monkeypatch):
+    client, engine, _ = inv_env
+    assert client.get("/api/v1/admin/acs/invites/territories").status_code == 401
+    assert client.get("/api/v1/admin/acs/invites/territories", headers=READ).status_code == 403
+    assert client.get("/api/v1/admin/acs/invites/territories", headers=_nurse("auth0|x")).status_code == 401
+    monkeypatch.setenv("ACS_INVITES_ENABLED", "false")
+    from src.acs.invite_routes import router
+
+    forced = FastAPI()
+    forced.include_router(router)
+    assert TestClient(forced).get("/api/v1/admin/acs/invites/territories", headers=ADMIN).status_code == 404
+
+
+def test_territories_lists_ids_in_use_without_patient_data(inv_env, monkeypatch):
+    client, engine, _ = inv_env
+    with engine.begin() as conn:
+        for pid, mun, ubs, micro in (
+            ("P1", "mun-a", "ubs-1", "HOMOLOG-MICRO"),
+            ("P2", "mun-a", "ubs-1", "HOMOLOG-MICRO"),
+            ("P3", "mun-a", "ubs-2", None),
+            ("P4", None, None, None),
+        ):
+            conn.execute(text(
+                "INSERT INTO enrollments (patient_id, display_name, municipality_id, ubs_id, microarea_id) "
+                "VALUES (:p, 'Nome Sintetico', :m, :u, :a)"), {"p": pid, "m": mun, "u": ubs, "a": micro})
+    store.set_assignments("acs_x", [{"municipality_id": "mun-a", "ubs_id": "ubs-1", "microarea_id": "MA-NOVA"}], "admin:test")
+    res = client.get("/api/v1/admin/acs/invites/territories", headers=ADMIN)
+    assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
+    body = res.json()
+    assert "Nome Sintetico" not in res.text and "P1" not in res.text
+    (mun,) = body["municipalities"]
+    assert mun == {"id": "mun-a", "name": None, "ubs": [
+        {"id": "ubs-1", "name": None, "microareas": [{"id": "HOMOLOG-MICRO", "name": None}, {"id": "MA-NOVA", "name": None}]},
+        {"id": "ubs-2", "name": None, "microareas": []},
+    ]}
+    monkeypatch.setenv("ACS_TERRITORY_CATALOG_JSON", json.dumps({
+        "mun-a": {"name": "Município A", "ubs": {"ubs-1": {"name": "UBS Um", "microareas": {"HOMOLOG-MICRO": "Homologação"}}}},
+        "BH": {"name": "Belo Horizonte", "ubs": {"BH01": {"name": "UBS BH 01", "microareas": {"Belvedere": "Belvedere"}}}},
+    }))
+    named = client.get("/api/v1/admin/acs/invites/territories", headers=ADMIN).json()["municipalities"]
+    assert [m["id"] for m in named] == ["BH", "mun-a"]
+    assert named[0] == {"id": "BH", "name": "Belo Horizonte", "ubs": [
+        {"id": "BH01", "name": "UBS BH 01", "microareas": [{"id": "Belvedere", "name": "Belvedere"}]}]}
+    assert named[1]["name"] == "Município A" and named[1]["ubs"][0]["microareas"][0]["name"] == "Homologação"
+    monkeypatch.setenv("ACS_TERRITORY_CATALOG_JSON", "{nao-json")
+    assert client.get("/api/v1/admin/acs/invites/territories", headers=ADMIN).status_code == 200
