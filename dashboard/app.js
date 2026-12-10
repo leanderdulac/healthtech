@@ -636,7 +636,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (pageEl) pageEl.textContent = `${fleetPage + 1} / ${pages}`;
         const slice = rows.slice(fleetPage * FLEET_PAGE_SIZE, (fleetPage + 1) * FLEET_PAGE_SIZE);
         if (!slice.length) {
-            body.innerHTML = '<tr><td colspan="8" class="fleet-empty">Nenhum relógio nesta página.</td></tr>';
+            body.innerHTML = '<tr><td colspan="9" class="fleet-empty">Nenhum relógio nesta página.</td></tr>';
             return;
         }
         const esc = (value) => String(value ?? "")
@@ -658,6 +658,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 : (d.blood_pressure_sys != null && d.blood_pressure_dia != null
                     ? `${Math.round(Number(d.blood_pressure_sys))}/${Math.round(Number(d.blood_pressure_dia))}`
                     : "—");
+            const battery = typeof fleetLogic.formatBattery === "function"
+                ? fleetLogic.formatBattery(d.watch_battery_pct)
+                : (d.watch_battery_pct != null ? Math.round(Number(d.watch_battery_pct)) + "%" : "—");
+            const batteryLow = d.watch_battery_pct != null && Number(d.watch_battery_pct) <= 20;
             return `<tr data-device="${esc(d.device_id)}" class="${selected}">
                 <td><span class="fleet-dot ${d.online ? "on" : "off"}"></span>${d.online ? "Online" : "Offline"}</td>
                 <td>${esc(d.device_id)}</td>
@@ -666,6 +670,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <td>${spo2}</td>
                 <td>${esc(steps)}</td>
                 <td>${esc(bp)}</td>
+                <td class="${batteryLow ? "fleet-battery-low" : ""}">${esc(battery)}</td>
                 <td>${esc(age ? `${when} · ${age}` : when)}</td>
             </tr>`;
         }).join("");

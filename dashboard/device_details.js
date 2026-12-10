@@ -125,6 +125,10 @@
                         { label: "SpO₂", value: displayValue(vitals.spo2) },
                         { label: "Passos", value: displayValue(vitals.steps) },
                         {
+                            label: "Bateria do relógio",
+                            value: data.watch_battery_pct == null ? "—" : displayValue(data.watch_battery_pct) + "%"
+                        },
+                        {
                             label: "Pressão",
                             value: formatBloodPressure(vitals.blood_pressure_sys, vitals.blood_pressure_dia)
                         }

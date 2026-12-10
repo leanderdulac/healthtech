@@ -70,6 +70,18 @@
         return n;
     }
 
+    function validBattery(value) {
+        if (value === null || value === undefined || typeof value === "boolean") return null;
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+        return Math.round(n);
+    }
+
+    function formatBattery(value) {
+        const n = validBattery(value);
+        return n == null ? "—" : n + "%";
+    }
+
     function carryLastActivity(previous, incoming) {
         const row = Object.assign({}, incoming || {});
         const prev = previous || {};
@@ -110,6 +122,17 @@
             row.spo2 = null;
             row.last_spo2_at = null;
         }
+        const incomingBattery = validBattery(row.watch_battery_pct);
+        if (incomingBattery != null) {
+            row.watch_battery_pct = incomingBattery;
+            row.watch_battery_at = row.watch_battery_at || activityStamp(row);
+        } else if (validBattery(prev.watch_battery_pct) != null) {
+            row.watch_battery_pct = prev.watch_battery_pct;
+            row.watch_battery_at = prev.watch_battery_at || activityStamp(prev);
+        } else {
+            row.watch_battery_pct = null;
+            row.watch_battery_at = null;
+        }
         const model = typeof row.device_model === "string" ? row.device_model.trim() : "";
         if (!model) {
             const prevModel = typeof prev.device_model === "string" ? prev.device_model.trim() : "";
@@ -136,6 +159,8 @@
     }
 
     return {
+        validBattery,
+        formatBattery,
         ONLINE_WITHIN_MS,
         parseStamp,
         isRecentLiveStamp,

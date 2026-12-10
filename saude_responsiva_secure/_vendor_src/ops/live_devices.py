@@ -31,6 +31,8 @@ COMPACT_FIELDS = (
     "last_steps_at",
     "last_bp_at",
     "last_spo2_at",
+    "watch_battery_pct",
+    "watch_battery_at",
     "ingest_source",
     "device_label",
     "app_version",
@@ -50,6 +52,19 @@ def _heart_rate(frame: Mapping[str, Any]) -> Optional[float]:
         return float(val)
     except (TypeError, ValueError):
         return None
+
+
+def valid_battery_pct(value: Any) -> Optional[int]:
+    """Bateria do relógio em % (0..100). Zero é carga válida; lixo, bool e fora da faixa não."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number < 0 or number > 100:  # NaN, negativo, > 100
+        return None
+    return int(round(number))
 
 
 def _as_positive(value: Any) -> Optional[float]:
@@ -153,6 +168,11 @@ def summarize_frame(
     sys_val = raw.get("blood_pressure_sys")
     dia_val = raw.get("blood_pressure_dia")
     valid_sys, valid_dia = valid_blood_pressure(sys_val, dia_val)
+    battery_pct = valid_battery_pct(
+        extra.get("watch_battery_pct")
+        if extra.get("watch_battery_pct") is not None
+        else raw.get("watch_battery_pct")
+    )
     summary = {
         "device_id": frame.get("device_id") or "unknown",
         "patient_id": frame.get("patient_id"),
@@ -171,6 +191,8 @@ def summarize_frame(
         "last_steps_at": stamp if valid_steps(steps) is not None else None,
         "last_bp_at": stamp if valid_sys is not None and valid_dia is not None else None,
         "last_spo2_at": stamp if valid_spo2(raw.get("spo2_percent")) is not None else None,
+        "watch_battery_pct": battery_pct,
+        "watch_battery_at": stamp if battery_pct is not None else None,
         "ingest_source": _optional_text(
             frame.get("ingest_source") or extra.get("ingest_source") or raw.get("ingest_source"),
             32,
@@ -248,6 +270,17 @@ def carry_last_activity(
     else:
         row["spo2"] = None
         row["last_spo2_at"] = None
+
+    incoming_battery = valid_battery_pct(row.get("watch_battery_pct"))
+    if incoming_battery is not None:
+        row["watch_battery_pct"] = incoming_battery
+        row["watch_battery_at"] = row.get("watch_battery_at") or _activity_stamp(row)
+    else:
+        prev_battery = valid_battery_pct(prev.get("watch_battery_pct"))
+        row["watch_battery_pct"] = prev_battery
+        row["watch_battery_at"] = (
+            (prev.get("watch_battery_at") or _activity_stamp(prev)) if prev_battery is not None else None
+        )
 
     if _device_model(row.get("device_model")) is None:
         prev_model = _device_model(prev.get("device_model"))
