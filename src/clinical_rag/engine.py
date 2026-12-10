@@ -1,0 +1,313 @@
+"""Motor do RAG clínico: busca híbrida, fallback, confiança e resposta citada.
+
+Regras fixas (não configuráveis por requisição):
+
+- a pergunta não pode trazer dado de paciente (CPF, CNS, e-mail, telefone,
+  identificador interno). Se trouxer, a resposta é recusada e a pergunta não é
+  registrada nem enviada a nenhum modelo;
+- toda resposta traz citação para o trecho do corpus e sai marcada para
+  revisão do clínico. O RAG não decide alerta, escore nem conduta; isso continua
+  na matriz determinística;
+- abaixo do limiar de confiança a resposta é recusada.
+
+Gerador: por padrão é **extrativo** (frases copiadas dos trechos, com a
+citação). Um gerador externo (``generator``) pode ser plugado, mas a saída dele
+passa pela checagem de fidelidade; se falhar, o motor volta ao extrativo.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+import numpy as np
+
+from .corpus import Chunk, chunk_documents, load_corpus
+from .embeddings import Embedder, build_embedder
+from .faithfulness import check_faithfulness
+from .retrieval import HybridRetriever, Hit, VectorIndex, deterministic_variants
+from .text import content_terms, split_sentences
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CORPUS_DIR = Path(__file__).resolve().parents[2] / "data" / "clinical_rag" / "corpus"
+
+DISCLAIMER = (
+    "Apoio à decisão baseado em literatura/protocolo do corpus. Não é diagnóstico nem "
+    "conduta. Revisão do clínico obrigatória antes de qualquer uso."
+)
+
+_PHI_PATTERNS = {
+    "cpf": re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"),
+    "cns": re.compile(r"\b[1-9]\d{2}\s?\d{4}\s?\d{4}\s?\d{4}\b"),
+    "email": re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"),
+    "telefone": re.compile(r"(?:\+?55\s?)?\(?\d{2}\)?\s?9?\d{4}-?\d{4}\b"),
+    "id_interno": re.compile(r"\bPAT-[A-Z0-9-]+\b", re.I),
+    "mac_aparelho": re.compile(r"\b(?:[0-9A-F]{2}:){5}[0-9A-F]{2}\b", re.I),
+}
+
+# Calibração por família de embedder: cosseno (lo, hi) mapeado para [0, 1].
+VECTOR_CALIBRATION = {"hashing": (0.10, 0.50), "st": (0.20, 0.75)}
+
+
+@dataclass
+class RagConfig:
+    top_k: int = 5
+    context_k: int = 3
+    max_answer_sentences: int = 3
+    min_sentence_score: float = 0.25
+    min_relative_fused: float = 0.85
+    confidence_threshold: float = 0.57  # calibrado no split dev (evaluation.calibrate_threshold)
+    weights: tuple[float, float, float, float] = (0.50, 0.25, 0.15, 0.10)
+
+
+@dataclass
+class RagAnswer:
+    question_hash: str
+    status: str  # "answered" | "refused"
+    answer: str
+    citations: list[dict]
+    confidence: float
+    confidence_components: dict
+    refusal_reason: Optional[str]
+    fallback_path: list[str]
+    generator: str
+    requires_clinician_review: bool = True
+    review_status: str = "pendente_revisao_clinica"
+    disclaimer: str = DISCLAIMER
+    faithfulness: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+def detect_phi(question: str) -> list[str]:
+    return [name for name, rx in _PHI_PATTERNS.items() if rx.search(question)]
+
+
+def _qhash(question: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(question.encode("utf-8")).hexdigest()[:16]
+
+
+class ClinicalRAG:
+    def __init__(
+        self,
+        retriever: HybridRetriever,
+        config: Optional[RagConfig] = None,
+        generator: Optional[Callable[[str, list[dict]], str]] = None,
+        generator_name: str = "externo",
+    ):
+        self.retriever = retriever
+        self.config = config or RagConfig()
+        self.generator = generator
+        self.generator_name = generator_name
+        fam = "st" if retriever.embedder.name.startswith("st:") else "hashing"
+        self._cal = VECTOR_CALIBRATION[fam]
+
+    # ------------------------------------------------------------ construção
+    @classmethod
+    def from_corpus(
+        cls,
+        corpus_dir: str | Path = DEFAULT_CORPUS_DIR,
+        embedder: Optional[Embedder] = None,
+        config: Optional[RagConfig] = None,
+        **kwargs,
+    ) -> "ClinicalRAG":
+        embedder = embedder or build_embedder("hashing")
+        chunks = chunk_documents(load_corpus(corpus_dir), embedder)
+        index = VectorIndex.build(chunks, embedder)
+        return cls(HybridRetriever(index, embedder), config=config, **kwargs)
+
+    # ------------------------------------------------------------- confiança
+    def _coverage(self, question: str, hits: list[Hit]) -> float:
+        """Cobertura (ponderada por IDF) dos termos da pergunta nos melhores trechos.
+
+        Termo fora do vocabulário do corpus pesa como o termo mais raro: pergunta
+        sobre assunto que o corpus não cobre derruba a cobertura.
+        """
+        idf = self.retriever.bm25.idf
+        max_idf = max(idf.values()) if idf else 1.0
+        ctx_terms = set()
+        for h in hits[: self.config.context_k]:
+            ctx_terms.update(content_terms(h.chunk.index_text))
+        best = 0.0
+        for v in deterministic_variants(question):
+            terms = set(content_terms(v))
+            if not terms:
+                continue
+            total = sum(idf.get(t, max_idf) for t in terms)
+            got = sum(idf.get(t, max_idf) for t in terms if t in ctx_terms)
+            best = max(best, got / total if total else 0.0)
+        return best
+
+    def confidence(self, question: str, hits: list[Hit], diag: dict) -> tuple[float, dict]:
+        if not hits:
+            return 0.0, {"coverage": 0.0, "vector": 0.0, "agreement": 0.0, "consistency": 0.0}
+        lo, hi = self._cal
+        top = hits[0]
+        vec = float(np.clip((top.vector - lo) / (hi - lo), 0.0, 1.0))
+        cov = self._coverage(question, hits)
+        agreement = 0.5 * (top.rank_vector < 3) + 0.5 * (top.rank_bm25 < 3)
+        cons = float(diag.get("variant_consistency", 0.0))
+        w = self.config.weights
+        conf = w[0] * cov + w[1] * vec + w[2] * agreement + w[3] * cons
+        comps = {
+            "coverage": round(cov, 4),
+            "vector": round(vec, 4),
+            "agreement": round(float(agreement), 4),
+            "consistency": round(cons, 4),
+        }
+        return round(float(conf), 4), comps
+
+    # --------------------------------------------------------------- resposta
+    def _extractive(self, question: str, hits: list[Hit]) -> tuple[str, list[dict]]:
+        idf = self.retriever.bm25.idf
+        max_idf = max(idf.values()) if idf else 1.0
+        qterms: set[str] = set()
+        for v in deterministic_variants(question):
+            qterms.update(content_terms(v))
+        qtotal = sum(idf.get(t, max_idf) for t in qterms) or 1.0
+        qvec = self.retriever.embedder.encode([question])[0]
+        orig_terms = set(content_terms(question))
+        orig_total = sum(idf.get(t, max_idf) for t in orig_terms) or 1.0
+        top_fused = hits[0].fused if hits else 0.0
+        candidates = []
+        for ci, h in enumerate(hits[: self.config.context_k], start=1):
+            if ci > 1 and h.fused < self.config.min_relative_fused * top_fused:
+                continue
+            sents = split_sentences(h.chunk.text)
+            if not sents:
+                continue
+            svecs = self.retriever.embedder.encode(sents)
+            for si, s in enumerate(sents):
+                st = set(content_terms(s))
+                ctx = st | set(content_terms(h.chunk.title + " " + h.chunk.section))
+                lex = sum(idf.get(t, max_idf) for t in qterms if t in st) / qtotal
+                orig = sum(idf.get(t, max_idf) for t in orig_terms if t in ctx) / orig_total
+                score = 0.5 * lex + 0.5 * orig + 0.3 * float(svecs[si] @ qvec) + (0.1 if ci == 1 else 0.0)
+                candidates.append((score, ci, si, s))
+        candidates.sort(key=lambda x: -x[0])
+        chosen, per_chunk = [], {}
+        for score, ci, si, s in candidates:
+            if score < self.config.min_sentence_score or len(chosen) >= self.config.max_answer_sentences:
+                break
+            if per_chunk.get(ci, 0) >= 2:
+                continue
+            per_chunk[ci] = per_chunk.get(ci, 0) + 1
+            chosen.append((ci, si, s))
+        chosen.sort(key=lambda x: (x[0], x[1]))
+        parts = []
+        for ci, _si, s in chosen:
+            body = s.rstrip().rstrip(".;")
+            parts.append(f"{body} [{ci}].")
+        used = sorted({ci for ci, _, _ in chosen})
+        citations = [self._citation(ci, hits[ci - 1]) for ci in used]
+        return " ".join(parts), citations
+
+    @staticmethod
+    def _citation(n: int, hit: Hit) -> dict:
+        c: Chunk = hit.chunk
+        return {
+            "n": n,
+            "chunk_id": c.chunk_id,
+            "doc_id": c.doc_id,
+            "titulo": c.title,
+            "secao": c.section,
+            "tipo_fonte": c.kind,
+            "referencia_publica": c.public_reference,
+            "url": c.url,
+            "trecho": c.text,
+        }
+
+    def _refuse(self, qh, reason, conf, comps, path, msg) -> RagAnswer:
+        return RagAnswer(
+            question_hash=qh,
+            status="refused",
+            answer=msg,
+            citations=[],
+            confidence=conf,
+            confidence_components=comps,
+            refusal_reason=reason,
+            fallback_path=path,
+            generator="nenhum",
+        )
+
+    def answer(self, question: str) -> RagAnswer:
+        qh = _qhash(question or "")
+        if not question or not content_terms(question):
+            return self._refuse(qh, "pergunta_vazia", 0.0, {}, [], "Pergunta vazia ou sem termos de conteúdo.")
+        phi = detect_phi(question)
+        if phi:
+            return self._refuse(
+                qh, "possivel_dado_paciente", 0.0, {"phi": phi}, [],
+                "A pergunta parece conter dado de paciente. Reformule sem identificar ninguém.",
+            )
+
+        stages = [("hybrid", False), ("hybrid+expansao", True), ("vector", False), ("bm25", False)]
+        path: list[str] = []
+        best = (-1.0, {}, [], {})
+        for name, extra in stages:
+            mode = name.split("+")[0]
+            hits, diag = self.retriever.search(question, top_k=self.config.top_k, mode=mode, extra_variants=extra)
+            conf, comps = self.confidence(question, hits, diag)
+            path.append(f"{name}:{conf:.2f}")
+            if conf > best[0]:
+                best = (conf, comps, hits, diag)
+            if conf >= self.config.confidence_threshold:
+                break
+        conf, comps, hits, _diag = best
+        if conf < self.config.confidence_threshold:
+            return self._refuse(
+                qh, "confianca_baixa", conf, comps, path,
+                "Não encontrei evidência suficiente no corpus para responder com segurança. "
+                "Encaminhe a dúvida ao clínico responsável.",
+            )
+
+        contexts = {i: h.chunk.text for i, h in enumerate(hits[: self.config.context_k], start=1)}
+        text, citations, gen_name = "", [], "extrativo"
+        if self.generator is not None:
+            try:
+                payload = [self._citation(i, h) for i, h in enumerate(hits[: self.config.context_k], start=1)]
+                text = self.generator(question, payload)
+                rep = check_faithfulness(text, contexts)
+                if rep.sentences and not rep.hallucinated:
+                    citations = [p for p in payload if p["n"] in rep.cited_indices]
+                    gen_name = self.generator_name
+                    path.append(f"gerador:{self.generator_name}:ok")
+                else:
+                    path.append(f"gerador:{self.generator_name}:reprovado_fidelidade")
+                    text = ""
+            except Exception as exc:
+                logger.warning("gerador externo falhou (%s); usando extrativo", type(exc).__name__)
+                path.append(f"gerador:{self.generator_name}:erro")
+                text = ""
+        if not text:
+            text, citations = self._extractive(question, hits)
+        if not text or not citations:
+            return self._refuse(
+                qh, "sem_evidencia", conf, comps, path,
+                "Os trechos recuperados não sustentam uma resposta. Encaminhe ao clínico responsável.",
+            )
+        rep = check_faithfulness(text, contexts)
+        if rep.hallucinated:
+            return self._refuse(
+                qh, "falha_fidelidade", conf, comps, path,
+                "A resposta montada não passou na checagem de fidelidade. Encaminhe ao clínico responsável.",
+            )
+        return RagAnswer(
+            question_hash=qh,
+            status="answered",
+            answer=text,
+            citations=citations,
+            confidence=conf,
+            confidence_components=comps,
+            refusal_reason=None,
+            fallback_path=path,
+            generator=gen_name,
+            faithfulness=rep.to_dict(),
+        )

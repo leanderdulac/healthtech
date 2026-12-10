@@ -432,16 +432,14 @@ with tab4:
                     f"- **MeSH:** {', '.join(codes['mesh']) if codes['mesh'] else 'Nenhum'}"
                 )
                 
-                # Real-time RAG matching
-                if is_stress:
-                    rag_matching_place.info(
-                        "🔍 **RAG USP Match:** O modelo de linguagem identificou correlação forte com teses do departamento de "
-                        "Cardiologia (Incor/FMUSP) sobre monitoramento de arritmias por sensores vestíveis."
-                    )
-                else:
-                    rag_matching_place.success(
-                        "🔍 **RAG USP Match:** Sem alertas ativos. Baseline fisiológico corresponde a perfil saudável padrão USP."
-                    )
+                # Este painel é simulação de laboratório. Não há busca em literatura
+                # ligada a ele: o texto fixo antigo ("RAG ... Match") afirmava
+                # uma correlação que nenhum modelo calculou. O RAG clínico real fica
+                # em src/clinical_rag (citação obrigatória e revisão do clínico).
+                rag_matching_place.caption(
+                    "Busca em literatura não está ligada a esta simulação. Alertas vêm da "
+                    "matriz de regras determinística; nenhuma correlação com teses foi calculada."
+                )
 
             # 7. Renderizar Gráficos na Esquerda
             with col_plots:

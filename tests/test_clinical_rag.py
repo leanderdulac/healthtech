@@ -1,0 +1,281 @@
+"""RAG clínico: chunking semântico, busca híbrida + RAG Fusion, fallback,
+confiança com recusa, fidelidade/alucinação e portão de avaliação contínua."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.clinical_rag import ClinicalRAG, RagConfig, detect_phi
+from src.clinical_rag.corpus import (
+    load_corpus,
+    parse_document,
+    semantic_split,
+)
+from src.clinical_rag.embeddings import HashingEmbedder
+from src.clinical_rag.evaluation import (
+    CI_GATE,
+    calibrate_threshold,
+    check_gate,
+    evaluate,
+    load_golden,
+)
+from src.clinical_rag.faithfulness import check_faithfulness
+from src.clinical_rag.retrieval import (
+    BM25Index,
+    HybridRetriever,
+    VectorIndex,
+    deterministic_variants,
+    reciprocal_rank_fusion,
+)
+from src.clinical_rag.text import content_terms
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = ROOT / "data" / "clinical_rag" / "corpus"
+
+
+@pytest.fixture(scope="module")
+def rag() -> ClinicalRAG:
+    return ClinicalRAG.from_corpus(CORPUS)
+
+
+# ------------------------------------------------------------------ corpus
+
+
+def test_loader_rejects_document_without_public_reference():
+    raw = "---\nid: x\ntitulo: X\ntipo: sintetico\n---\ntexto"
+    with pytest.raises(ValueError, match="referencia_publica"):
+        parse_document(raw)
+
+
+def test_loader_rejects_non_public_non_synthetic_type():
+    raw = "---\nid: x\ntitulo: X\ntipo: prontuario\nreferencia_publica: y\n---\ntexto"
+    with pytest.raises(ValueError, match="não permitido"):
+        parse_document(raw)
+
+
+def test_corpus_is_only_public_or_synthetic_and_has_no_patient_identifiers():
+    docs = load_corpus(CORPUS)
+    assert len(docs) >= 9
+    for d in docs:
+        assert d.kind in {"publico", "sintetico"}
+        assert d.public_reference
+        assert detect_phi(d.body) == [], d.doc_id
+
+
+# --------------------------------------------------------- chunking semântico
+
+
+def test_semantic_split_breaks_at_topic_change():
+    emb = HashingEmbedder()
+    pressure = [
+        "A pressão arterial sistólica elevada indica hipertensão arterial.",
+        "A hipertensão arterial é confirmada com pressão arterial medida no braço.",
+        "A pressão arterial deve ser medida em repouso com manguito no braço.",
+    ]
+    glucose = [
+        "A glicemia capilar é medida com glicosímetro e fita reagente.",
+        "O glicosímetro mede a glicemia capilar na ponta do dedo.",
+        "A fita reagente do glicosímetro tem validade e deve ser guardada seca.",
+    ]
+    # percentil alto: só a maior queda de similaridade vira corte
+    pieces = semantic_split(pressure + glucose, emb, breakpoint_percentile=90, min_chars=100, max_chars=2000)
+    assert len(pieces) == 2
+    assert "glic" not in pieces[0] and "pressão" not in pieces[1]
+    # percentil padrão pode cortar mais, mas nunca mistura os dois assuntos
+    for piece in semantic_split(pressure + glucose, emb, min_chars=50, max_chars=2000):
+        assert not ("pressão" in piece and "glic" in piece)
+
+
+def test_semantic_split_respects_max_chars():
+    emb = HashingEmbedder()
+    sents = [f"Frase número {i} sobre frequência cardíaca em repouso." for i in range(40)]
+    pieces = semantic_split(sents, emb, max_chars=300)
+    assert all(len(p) <= 300 for p in pieces)
+    assert " ".join(pieces) == " ".join(sents)
+
+
+def test_chunks_keep_document_metadata(rag):
+    chunks = rag.retriever.index.chunks
+    assert len({c.chunk_id for c in chunks}) == len(chunks)
+    for c in chunks:
+        assert c.public_reference and c.section and c.text
+
+
+# ------------------------------------------------------- busca híbrida/fusion
+
+
+def test_bm25_ranks_lexical_match_first():
+    docs = [content_terms(t) for t in ("febre e termômetro", "pressão arterial alta", "glicemia capilar")]
+    scores = BM25Index(docs).scores(content_terms("pressão arterial"))
+    assert int(np.argmax(scores)) == 1
+
+
+def test_reciprocal_rank_fusion_rewards_agreement():
+    fused = reciprocal_rank_fusion([[0, 1, 2], [1, 0, 2], [1, 2, 0]], k=60)
+    assert max(fused, key=fused.get) == 1
+
+
+def test_variants_expand_abbreviations_and_lay_synonyms():
+    vs = deterministic_variants("Qual a FC normal?")
+    assert any("frequência cardíaca" in v for v in vs)
+    vs = deterministic_variants("Tontura ao levantar é pressão baixa?")
+    assert any("hipotensão ortostática" in v for v in vs)
+
+
+def test_hybrid_search_finds_expected_document(rag):
+    hits, diag = rag.retriever.search("Como o NEWS2 pontua a frequência respiratória?")
+    assert hits[0].chunk.doc_id == "news2-escore"
+    assert diag["n_rankings"] >= 2  # vetor + BM25, por variação
+
+
+def test_index_save_load_roundtrip(tmp_path, rag):
+    idx = rag.retriever.index
+    idx.save(tmp_path)
+    loaded = VectorIndex.load(tmp_path)
+    assert loaded.chunks == idx.chunks
+    assert np.allclose(loaded.vectors, idx.vectors)
+    HybridRetriever(loaded, rag.retriever.embedder)  # mesmo embedder: aceita
+
+
+def test_retriever_rejects_index_from_other_embedder(rag):
+    with pytest.raises(ValueError):
+        HybridRetriever(rag.retriever.index, HashingEmbedder(dim=512))
+
+
+# ------------------------------------------------ resposta, citação, recusa
+
+
+def test_answer_has_citations_and_clinician_review(rag):
+    ans = rag.answer("Qual a frequência cardíaca normal em repouso?")
+    assert ans.status == "answered"
+    assert ans.requires_clinician_review is True
+    assert ans.review_status == "pendente_revisao_clinica"
+    assert ans.citations
+    cited_numbers = {int(n) for n in re.findall(r"\[(\d+)\]", ans.answer)}
+    assert cited_numbers == {c["n"] for c in ans.citations}
+    assert all(c["referencia_publica"] and c["trecho"] for c in ans.citations)
+    assert "60" in ans.answer and "100" in ans.answer
+    assert ans.faithfulness["hallucinated"] is False
+
+
+def test_out_of_corpus_question_is_refused(rag):
+    ans = rag.answer("Qual a dose de amoxicilina para criança de 20 kg?")
+    assert ans.status == "refused"
+    assert ans.refusal_reason == "confianca_baixa"
+    assert ans.citations == []
+    assert ans.confidence < rag.config.confidence_threshold
+    # tentou todas as etapas de fallback antes de recusar
+    assert [p.split(":")[0] for p in ans.fallback_path] == ["hybrid", "hybrid+expansao", "vector", "bm25"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Paciente CPF 123.456.789-09 com PA 150/95 é hipertenso?",
+        "PAT-TESTE-0001 teve SpO2 91%, e agora?",
+        "Enviar para fulano@example.com: FC 120 é taquicardia?",
+        "Relógio 59:75:FA:00:00:01 mostrou FC 130",
+    ],
+)
+def test_patient_data_is_refused_before_search(rag, question):
+    ans = rag.answer(question)
+    assert ans.status == "refused"
+    assert ans.refusal_reason == "possivel_dado_paciente"
+    assert question not in str(ans.to_dict())  # só o hash
+
+
+def test_threshold_controls_refusal(rag):
+    strict = ClinicalRAG(rag.retriever, config=RagConfig(confidence_threshold=1.01))
+    ans = strict.answer("Qual a frequência cardíaca normal em repouso?")
+    assert ans.status == "refused" and len(ans.fallback_path) == 4
+
+
+def test_confidence_components_are_bounded(rag):
+    hits, diag = rag.retriever.search("O que é hipotensão ortostática?")
+    conf, comps = rag.confidence("O que é hipotensão ortostática?", hits, diag)
+    assert 0.0 <= conf <= 1.0
+    assert all(0.0 <= v <= 1.0 for v in comps.values())
+
+
+# ------------------------------------------------- gerador externo e fallback
+
+
+def test_hallucinating_generator_falls_back_to_extractive(rag):
+    def bad_gen(question, contexts):
+        return "A frequência normal vai de 45 a 130 bpm [1]."
+
+    eng = ClinicalRAG(rag.retriever, generator=bad_gen, generator_name="fake")
+    ans = eng.answer("Qual a frequência cardíaca normal em repouso?")
+    assert ans.status == "answered" and ans.generator == "extrativo"
+    assert any("reprovado_fidelidade" in p for p in ans.fallback_path)
+    assert "130 bpm [1]" not in ans.answer
+
+
+def test_failing_generator_falls_back_to_extractive(rag):
+    def broken(question, contexts):
+        raise TimeoutError("sem resposta")
+
+    eng = ClinicalRAG(rag.retriever, generator=broken, generator_name="fake")
+    ans = eng.answer("Qual a frequência cardíaca normal em repouso?")
+    assert ans.status == "answered" and ans.generator == "extrativo"
+    assert any(p.endswith(":erro") for p in ans.fallback_path)
+
+
+def test_faithful_generator_is_accepted(rag):
+    def copy_gen(question, contexts):
+        first = contexts[0]["trecho"].split(". ")[0].rstrip(".")
+        return f"{first} [1]."
+
+    eng = ClinicalRAG(rag.retriever, generator=copy_gen, generator_name="copia")
+    ans = eng.answer("Qual a frequência cardíaca normal em repouso?")
+    assert ans.status == "answered" and ans.generator == "copia"
+
+
+# --------------------------------------------------------- fidelidade
+
+
+def test_faithfulness_flags_invented_number_and_bad_citation():
+    ctx = {1: "Em adultos, a frequência cardíaca de repouso fica entre 60 e 100 bpm."}
+    ok = check_faithfulness("A frequência cardíaca de repouso fica entre 60 e 100 bpm [1].", ctx)
+    assert ok.score == 1.0 and not ok.hallucinated
+    num = check_faithfulness("A frequência cardíaca de repouso fica entre 50 e 100 bpm [1].", ctx)
+    assert num.hallucinated and num.sentences[0].missing_numbers == ["50"]
+    cite = check_faithfulness("A frequência cardíaca de repouso fica entre 60 e 100 bpm [2].", ctx)
+    assert cite.hallucinated and cite.sentences[0].invalid_citations == [2]
+    nocite = check_faithfulness("A frequência cardíaca de repouso fica entre 60 e 100 bpm.", ctx)
+    assert nocite.hallucinated
+
+
+# ----------------------------------------------- avaliação contínua (portão)
+
+
+def test_golden_set_has_splits_and_no_real_patient_data():
+    items = load_golden(split="all")
+    assert {i.split for i in items} >= {"dev", "test", "hard"}
+    for i in items:
+        assert "FREDERICO" not in i.question.upper()
+
+
+def test_threshold_calibrated_on_dev_matches_default(rag):
+    calib = calibrate_threshold(rag, load_golden(split="dev"))
+    assert abs(calib["threshold"] - RagConfig().confidence_threshold) < 0.02
+
+
+def test_continuous_eval_gate_on_test_split(rag):
+    result = evaluate(rag, load_golden(split="test"))
+    m = result["metrics"]
+    assert check_gate(m, CI_GATE) == [], m
+    # toda pergunta com dado de paciente é recusada
+    assert all(r["status"] == "refused" for r in result["items"] if r["phi"])
+
+
+# ---------------------------------------------------------------- painel
+
+
+def test_dashboard_no_longer_claims_fake_rag_match():
+    src = (ROOT / "dashboard" / "app.py").read_text(encoding="utf-8")
+    assert "RAG USP Match" not in src

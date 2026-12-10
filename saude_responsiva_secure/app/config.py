@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     database_url: str = ""
     operational_database_url: str = ""
 
+    # RAG clínico (literatura/protocolo público + sintético, citação obrigatória).
+    # Desligado por padrão: com False as rotas /api/v1/clinical-rag/* devolvem 404.
+    clinical_rag_enabled: bool = False
+    # Diretório do corpus. Vazio = data/clinical_rag/corpus do repositório.
+    clinical_rag_corpus_dir: str = ""
+
     @field_validator("environment")
     @classmethod
     def normalize_env(cls, v: str) -> str:
