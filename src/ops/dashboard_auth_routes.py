@@ -1,0 +1,146 @@
+"""Rotas de login do painel (Auth0 OIDC + PKCE, sessão em cookie HttpOnly).
+
+Só ficam ativas com `DASHBOARD_AUTH_MODE` = optional|required. Com `off`
+(padrão) respondem 404, e o painel segue como hoje.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from src.security import dashboard_session as ds
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/ops/auth", tags=["ops-dashboard-auth"])
+
+_FORBIDDEN_HTML = (
+    "<!DOCTYPE html><html lang=\"pt-br\"><head><meta charset=\"UTF-8\">"
+    "<title>Acesso negado</title></head><body>"
+    "<h1>403 — acesso negado</h1>"
+    "<p>Sua conta entrou, mas não está na lista de acesso deste painel.</p>"
+    "<p><a href=\"/dashboard/login.html?erro=sem_acesso\">Voltar</a></p>"
+    "</body></html>"
+)
+
+
+def _config_or_404() -> ds.DashboardAuthConfig:
+    if ds.auth_mode() == "off":
+        raise HTTPException(status_code=404, detail="Login do painel desligado.")
+    cfg, missing = ds.load_config()
+    if cfg is None:
+        logger.error("Login do painel sem configuração: faltam %s", ", ".join(missing))
+        raise HTTPException(status_code=503, detail="Login do painel não configurado.")
+    return cfg
+
+
+def _no_store(resp):
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+def _to_login(cfg: ds.DashboardAuthConfig, erro: str) -> RedirectResponse:
+    resp = RedirectResponse(url=f"{ds.LOGIN_PAGE}?erro={erro}", status_code=303)
+    resp.delete_cookie(ds.TX_COOKIE, path="/api/v1/ops/auth", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+    return _no_store(resp)
+
+
+@router.get("/login")
+def login(return_to: Optional[str] = Query(default=None)):
+    cfg = _config_or_404()
+    tx = ds.new_transaction(return_to or ds.DASHBOARD_HOME)
+    resp = RedirectResponse(url=ds.authorize_url(cfg, tx), status_code=303)
+    resp.set_cookie(
+        ds.TX_COOKIE,
+        ds.sign(tx, cfg.session_secret, "tx"),
+        max_age=ds.TX_TTL_SECONDS,
+        path="/api/v1/ops/auth",
+        secure=cfg.secure_cookies,
+        httponly=True,
+        samesite="lax",
+    )
+    return _no_store(resp)
+
+
+@router.get("/callback")
+def callback(
+    request: Request,
+    code: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None),
+):
+    cfg = _config_or_404()
+    if error:
+        logger.info("Login do painel cancelado/negado pelo Auth0: %s", error[:64])
+        return _to_login(cfg, "auth0")
+    tx = ds.unsign(request.cookies.get(ds.TX_COOKIE), cfg.session_secret, "tx")
+    if not tx or not code or not state or not hmac.compare_digest(str(tx.get("state")), state):
+        return _to_login(cfg, "sessao_expirada")
+    try:
+        tokens = ds.exchange_code(cfg, code, str(tx["verifier"]))
+        claims = ds.verify_id_token(str(tokens.get("id_token") or ""), cfg, nonce=str(tx["nonce"]))
+    except ds.IdTokenError as exc:
+        logger.warning("Login do painel recusado: %s", exc)
+        return _to_login(cfg, "token")
+    except Exception as exc:  # rede/Auth0 fora
+        logger.error("Login do painel falhou ao falar com o Auth0: %s", type(exc).__name__)
+        return _to_login(cfg, "indisponivel")
+
+    role = ds.resolve_role(claims, cfg)
+    if role is None:
+        logger.warning("Login do painel sem papel (sub hash=%s)", hashlib.sha256(str(claims.get("sub")).encode()).hexdigest()[:12])
+        resp = HTMLResponse(_FORBIDDEN_HTML, status_code=403)
+        resp.delete_cookie(ds.TX_COOKIE, path="/api/v1/ops/auth", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+        resp.delete_cookie(cfg.session_cookie, path="/", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+        return _no_store(resp)
+
+    resp = RedirectResponse(url=ds.safe_return_to(str(tx.get("return_to") or "")), status_code=303)
+    resp.delete_cookie(ds.TX_COOKIE, path="/api/v1/ops/auth", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+    resp.set_cookie(
+        cfg.session_cookie,
+        ds.build_session_cookie(claims, role, cfg),
+        max_age=cfg.session_ttl,
+        path="/",
+        secure=cfg.secure_cookies,
+        httponly=True,
+        samesite="lax",
+    )
+    logger.info("Login do painel ok (papel=%s)", role)
+    return _no_store(resp)
+
+
+def _clear_session(resp, cfg: ds.DashboardAuthConfig):
+    resp.delete_cookie(cfg.session_cookie, path="/", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+    return _no_store(resp)
+
+
+@router.post("/logout")
+def logout(request: Request):
+    cfg = _config_or_404()
+    # POST com Origin do próprio painel (sem CSRF de logout forçado)
+    if not ds._origin_ok(request.headers, cfg):
+        raise HTTPException(status_code=403, detail="Origem inválida.")
+    return _clear_session(JSONResponse({"ok": True, "logout_url": ds.logout_url(cfg)}), cfg)
+
+
+@router.get("/me")
+def me(request: Request) -> Any:
+    status = ds.public_status()
+    body: Dict[str, Any] = {"ok": True, "auth": status, "authenticated": False}
+    if status["mode"] != "off":
+        principal = ds.principal_from_connection(request)
+        if principal is not None:
+            body.update(
+                authenticated=True,
+                email=principal.email,
+                role=principal.role,
+                scopes=sorted(principal.session_scopes),
+            )
+    return _no_store(JSONResponse(body))
