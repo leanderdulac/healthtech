@@ -61,3 +61,29 @@
 {"id": "HR03", "split": "hard", "question": "Qual a frequência respiratória normal em crianças de 2 anos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
 {"id": "HR04", "split": "hard", "question": "Qual a frequência cardíaca máxima recomendada durante exercício para idosos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
 {"id": "HR05", "split": "hard", "question": "Quanto tempo de anticoagulação depois de diagnosticar fibrilação atrial?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D01", "split": "dev", "question": "Qual a meta de colesterol LDL para paciente de alto risco cardiovascular?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D02", "split": "dev", "question": "Como tratar hipotireoidismo e qual a dose de levotiroxina?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D03", "split": "dev", "question": "Qual o valor de referência da creatinina sérica em adultos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D04", "split": "dev", "question": "Qual a dose de paracetamol para adulto com dor leve?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D05", "split": "dev", "question": "Qual a pressão arterial normal em crianças de 6 anos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D06", "split": "dev", "question": "Como reconhecer supradesnivelamento do segmento ST no eletrocardiograma?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D07", "split": "dev", "question": "Qual a meta de glicemia de jejum em pessoas com diabetes tipo 2?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D08", "split": "dev", "question": "Qual valor de pressão define pré-eclâmpsia na gestação?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D09", "split": "dev", "question": "Qual a temperatura normal de um recém-nascido?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D10", "split": "dev", "question": "Quando indicar marcapasso definitivo em bradicardia sintomática?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D11", "split": "dev", "question": "Qual a dose de AAS na prevenção primária de infarto?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D12", "split": "dev", "question": "Qual a saturação de oxigênio alvo em pneumonia grave por vírus?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D13", "split": "dev", "question": "Fludrocortisona resolve a tontura ao levantar?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D14", "split": "dev", "question": "Qual o calendário de vacinação do idoso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D15", "split": "dev", "question": "Quais exames pedir para investigar anemia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D16", "split": "dev", "question": "Quantas calorias um adulto deve consumir por dia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D17", "split": "dev", "question": "Qual o preço de um oxímetro de pulso na farmácia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "D18", "split": "dev", "question": "Como configurar o Bluetooth do relógio no celular Android?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
+{"id": "DA01", "split": "dev", "question": "Meu relógio marcou pulso 120 parado na cadeira, devo me preocupar?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false}
+{"id": "DA02", "split": "dev", "question": "Fiquei tonto ao levantar do sofá, pode ser pressão?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20"], "phi": false}
+{"id": "DA03", "split": "dev", "question": "A pulseira avisou que meu ritmo está irregular, o que isso quer dizer?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false}
+{"id": "DA04", "split": "dev", "question": "Pressão de 150 por 95 é considerada alta?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["140"], "phi": false}
+{"id": "DA05", "split": "dev", "question": "Meu oxímetro mostrou 90%, isso é perigoso?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["92%"], "phi": false}
+{"id": "DA06", "split": "dev", "question": "Posso confiar na temperatura que o relógio mostra para saber se estou com febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false}
+{"id": "DA07", "split": "dev", "question": "Quando o ACS visita, o que ele faz com o alerta do relógio?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["visita"], "phi": false}
+{"id": "DA08", "split": "dev", "question": "O que significa um escore NEWS2 de 6?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["5"], "phi": false}

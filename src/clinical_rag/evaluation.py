@@ -147,36 +147,57 @@ def check_gate(metrics: dict, gate: dict = CI_GATE) -> list[str]:
 
 
 def calibrate_threshold(rag: ClinicalRAG, items: Iterable[GoldenItem]) -> dict:
-    """Escolhe o limiar de confiança no split de calibração (``dev``).
+    """Escolhe, no split de calibração (``dev``), o limiar de confiança e o de
+    cobertura da resposta.
 
-    Roda todas as etapas de fallback (limiar acima de 1) para obter a melhor
-    confiança de cada pergunta e escolhe o corte que maximiza a acurácia de
-    responder/recusar. Em empate, fica o ponto médio da maior folga, puxado
-    para cima (recusar é mais seguro que responder errado). Perguntas com dado
-    de paciente ficam de fora: são recusadas antes da busca.
+    Para cada pergunta pega a melhor confiança entre as etapas de fallback e a
+    cobertura da resposta (``ClinicalRAG.diagnose``). Uma pergunta é respondida
+    quando confiança >= limiar de confiança **e** cobertura >= limiar de
+    cobertura. A grade usa os pontos médios entre valores observados e maximiza
+    a acurácia de responder/recusar. Em empate, vale o maior limiar de
+    confiança (recusar é mais seguro que responder errado), depois a maior
+    folga até o valor observado mais próximo e, por fim, a maior cobertura.
+    Pergunta com dado de paciente fica de fora (é recusada antes da busca).
+    Nunca recebe o split ``hard``.
     """
-    original = rag.config.confidence_threshold
-    rag.config.confidence_threshold = 1.01
-    try:
-        scored = [(rag.answer(it.question).confidence, it.answerable) for it in items if not it.phi]
-    finally:
-        rag.config.confidence_threshold = original
-    cands = sorted({c for c, _ in scored})
-    cuts = [(a + b) / 2 for a, b in zip(cands, cands[1:])] or [original]
-    best_acc, best_cuts = -1.0, []
-    for t in cuts:
-        acc = sum((c >= t) == ans for c, ans in scored) / len(scored)
-        if acc > best_acc + 1e-9:
-            best_acc, best_cuts = acc, [t]
-        elif abs(acc - best_acc) <= 1e-9:
-            best_cuts.append(t)
-    threshold = round(max(best_cuts), 3) if best_cuts else original
-    answerable = [c for c, a in scored if a]
-    refuse = [c for c, a in scored if not a]
+    items = list(items)
+    if any(it.split == "hard" for it in items):
+        raise ValueError("o split 'hard' não pode ser usado na calibração")
+    rows = []
+    for it in items:
+        if it.phi:
+            continue
+        d = rag.diagnose(it.question)
+        rows.append((d["confidence"], d["answer_coverage"], it.answerable))
+
+    def mids(values):
+        v = sorted(set(values))
+        return [(a + b) / 2 for a, b in zip(v, v[1:])] or [v[0] if v else 0.0]
+
+    conf_cuts = [0.0] + mids(c for c, _, _ in rows)
+    cov_cuts = [0.0] + mids(v for _, v, _ in rows)
+
+    def margin(tc, tv):
+        gaps = [abs(c - tc) for c, _, _ in rows] + [abs(v - tv) for _, v, _ in rows]
+        return min(gaps)
+
+    best = None
+    for tc in conf_cuts:
+        for tv in cov_cuts:
+            acc = sum(((c >= tc and v >= tv) == ans) for c, v, ans in rows) / len(rows)
+            key = (round(acc, 6), round(tc, 3), round(margin(tc, tv), 6), tv)
+            if best is None or key > best[0]:
+                best = (key, tc, tv)
+    _, tc, tv = best
+    answerable = [(c, v) for c, v, a in rows if a]
+    refuse = [(c, v) for c, v, a in rows if not a]
     return {
-        "threshold": threshold,
-        "accuracy_on_split": round(best_acc, 4),
-        "min_conf_answerable": round(min(answerable), 4) if answerable else None,
-        "max_conf_must_refuse": round(max(refuse), 4) if refuse else None,
-        "n": len(scored),
+        "threshold": round(tc, 3),
+        "min_answer_coverage": round(tv, 3),
+        "accuracy_on_split": round(best[0][0], 4),
+        "n": len(rows),
+        "n_answerable": len(answerable),
+        "n_must_refuse": len(refuse),
+        "refuse_but_passes_both": sum(1 for c, v in refuse if c >= tc and v >= tv),
+        "answerable_but_refused": sum(1 for c, v in answerable if not (c >= tc and v >= tv)),
     }

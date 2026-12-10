@@ -54,14 +54,24 @@ pergunta ──► guarda de PHI ──► variações (RAG Fusion: original, si
   opcional). O índice guarda o nome do embedder e recusa consulta com outro.
 - **Índice**: matriz NumPy em memória, persistível (`VectorIndex.save/load`).
   O corpus atual tem 9 documentos e 37 trechos; não precisa de banco vetorial.
-- **Limiar**: calibrado no split `dev` (`evaluation.calibrate_threshold`); o
-  padrão 0,57 é o valor do embedder hashing.
+- **Limiar**: dois, calibrados juntos no split `dev`
+  (`evaluation.calibrate_threshold`, que recusa receber o split `hard`): o de
+  confiança (padrão 0,481) e o de cobertura da resposta (padrão 0,608), ambos
+  valores do embedder hashing.
+- **Cobertura da resposta** (`ClinicalRAG.answer_coverage`): cada termo da
+  pergunta vira um conceito (com sigla expandida e sinônimo leigo como
+  equivalentes; número puro e palavra de conversa ficam fora). A resposta só
+  sai se os trechos **citados** contêm conceitos que somem pelo menos o limiar,
+  ponderados por IDF. Conceito fora do vocabulário do corpus pesa como o termo
+  mais raro. Se não cobrir, recusa com `resposta_nao_cobre_pergunta`.
 
 ## Avaliação contínua
 
-`data/clinical_rag/golden/golden_v1.jsonl`: 63 perguntas sintéticas.
+`data/clinical_rag/golden/golden_v1.jsonl`: 89 perguntas sintéticas.
 
-- `dev` (18): calibra o limiar.
+- `dev` (44): calibra os limiares. 22 devem ser recusadas (assuntos que o corpus
+  não trata, parte deles do mesmo domínio clínico) e 22 são respondíveis (parte
+  em linguagem leiga).
 - `test` (35): portão do CI. O teste
   `tests/test_clinical_rag.py::test_continuous_eval_gate_on_test_split` roda em
   todo PR (o job de testes já executa `pytest tests/`). Inclui 3 perguntas com
@@ -85,10 +95,11 @@ regressão, não generalização. O split `hard` é o número honesto de hoje.
 
 1. Revisão clínica dos 9 documentos do corpus (cada número contra a fonte) e
    do conjunto de ouro; trocar `revisao_clinica: pendente`.
-2. Corrigir a fraqueza do split `hard`: perguntas do domínio que o corpus não
-   cobre (meta de PA no diabético, remédio na crise) ainda recebem resposta
-   citada, mas que não responde à pergunta. Próximo passo: checagem de
-   "a resposta cobre a pergunta" e mais perguntas desse tipo no `dev`.
+2. ~~Perguntas do domínio que o corpus não cobre recebiam resposta citada que
+   não respondia~~ — resolvido com a checagem de cobertura (recusa correta de
+   1,00 no split `hard`). Resta o inverso: 3 das 5 perguntas leigas respondíveis
+   do `hard` são recusadas (recusa indevida 0,60). Recusar é o lado seguro, mas
+   o vocabulário leigo precisa de mais sinônimos e de um embedder melhor.
 3. Vender `src/clinical_rag` e o corpus para a imagem secure
    (`scripts/sync_secure_vendor.py` + `COPY` no Dockerfile).
 4. Papel de clínico revisor no Auth0 (hoje a rota exige escopo `admin`) e a

@@ -74,11 +74,13 @@ def main() -> int:
     embedder = build_embedder(args.embedder)
     rag = ClinicalRAG.from_corpus(DEFAULT_CORPUS_DIR, embedder=embedder, config=RagConfig())
     if args.threshold is not None:
-        calib = {"threshold": args.threshold, "fonte": "--threshold"}
+        calib = {"threshold": args.threshold, "fonte": "--threshold (cobertura: padrão do RagConfig)"}
     else:
         calib = calibrate_threshold(rag, load_golden(DEFAULT_GOLDEN, "dev"))
         calib["fonte"] = "calibrado no split dev"
     rag.config.confidence_threshold = calib["threshold"]
+    if "min_answer_coverage" in calib:
+        rag.config.min_answer_coverage = calib["min_answer_coverage"]
 
     results = {}
     for split in ("dev", "test", "hard", "all"):
@@ -108,7 +110,8 @@ def main() -> int:
         "",
         f"Gerado em {report['gerado_em']} (UTC). Corpus `{report['corpus_sha']}` "
         f"({report['n_docs']} documentos, {report['n_chunks']} trechos). Ouro `{report['golden_sha']}`.",
-        f"Limiar de confiança: {calib['threshold']} ({calib['fonte']}).",
+        f"Limiar de confiança: {calib['threshold']}; cobertura mínima da resposta: "
+        f"{calib.get('min_answer_coverage', RagConfig().min_answer_coverage)} ({calib['fonte']}).",
         "",
         "Conjunto de ouro sintético, escrito junto com o corpus. As métricas são heurísticas "
         "determinísticas para regressão, não validação clínica.",

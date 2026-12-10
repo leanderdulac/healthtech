@@ -1,16 +1,19 @@
 {
-  "gerado_em": "2026-12-10T02:14:17+00:00",
+  "gerado_em": "2026-12-10T02:44:24+00:00",
   "embedder": "hashing-2048",
   "n_docs": 9,
   "n_chunks": 37,
   "corpus_sha": "441e0e96fcff",
-  "golden_sha": "bca42ab31f41",
+  "golden_sha": "a07668703e59",
   "calibracao": {
-    "threshold": 0.57,
-    "accuracy_on_split": 1.0,
-    "min_conf_answerable": 0.6097,
-    "max_conf_must_refuse": 0.5303,
-    "n": 18,
+    "threshold": 0.48,
+    "min_answer_coverage": 0.608,
+    "accuracy_on_split": 0.9773,
+    "n": 44,
+    "n_answerable": 22,
+    "n_must_refuse": 22,
+    "refuse_but_passes_both": 0,
+    "answerable_but_refused": 1,
     "fonte": "calibrado no split dev"
   },
   "portao_ci": {
@@ -24,20 +27,20 @@
   "portao_ci_falhas": [],
   "metricas": {
     "dev": {
-      "n_items": 18,
-      "n_answerable": 14,
-      "n_must_refuse": 4,
+      "n_items": 44,
+      "n_answerable": 22,
+      "n_must_refuse": 22,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.9286,
+      "citation_precision": 0.9206,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 1.0,
-      "key_fact_recall": 1.0,
-      "refusal_rate": 0.2222,
+      "mrr": 0.9545,
+      "key_fact_recall": 0.8095,
+      "refusal_rate": 0.5227,
       "correct_refusal_rate": 1.0,
-      "false_refusal_rate": 0.0,
-      "answer_accuracy": 1.0
+      "false_refusal_rate": 0.0455,
+      "answer_accuracy": 0.9773
     },
     "test": {
       "n_items": 35,
@@ -61,31 +64,31 @@
       "n_must_refuse": 5,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.1667,
-      "citation_hit_rate": 0.5,
+      "citation_precision": 1.0,
+      "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
       "mrr": 0.8,
-      "key_fact_recall": 0.5,
-      "refusal_rate": 0.4,
-      "correct_refusal_rate": 0.2,
+      "key_fact_recall": 1.0,
+      "refusal_rate": 0.8,
+      "correct_refusal_rate": 1.0,
       "false_refusal_rate": 0.6,
-      "answer_accuracy": 0.2
+      "answer_accuracy": 0.7
     },
     "all": {
-      "n_items": 63,
-      "n_answerable": 45,
-      "n_must_refuse": 18,
+      "n_items": 89,
+      "n_answerable": 53,
+      "n_must_refuse": 36,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.7971,
-      "citation_hit_rate": 0.9762,
+      "citation_precision": 0.898,
+      "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 0.9778,
-      "key_fact_recall": 0.9524,
-      "refusal_rate": 0.2698,
-      "correct_refusal_rate": 0.7778,
-      "false_refusal_rate": 0.0667,
-      "answer_accuracy": 0.873
+      "mrr": 0.9623,
+      "key_fact_recall": 0.898,
+      "refusal_rate": 0.4494,
+      "correct_refusal_rate": 1.0,
+      "false_refusal_rate": 0.0755,
+      "answer_accuracy": 0.9551
     }
   },
   "itens": [
@@ -1039,7 +1042,7 @@
       "confidence": 0.1381,
       "fallback_path": [
         "hybrid:0.14",
-        "hybrid+expansao:0.11",
+        "hybrid+expansao:0.00",
         "vector:0.14",
         "bm25:0.00"
       ],
@@ -1053,13 +1056,10 @@
       "answerable": false,
       "phi": false,
       "status": "refused",
-      "refusal_reason": "confianca_baixa",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
       "confidence": 0.5373,
       "fallback_path": [
-        "hybrid:0.54",
-        "hybrid+expansao:0.52",
-        "vector:0.54",
-        "bm25:0.54"
+        "hybrid:0.54"
       ],
       "retrieval_hit": null,
       "rr": null,
@@ -1111,7 +1111,7 @@
       "confidence": 0.3,
       "fallback_path": [
         "hybrid:0.20",
-        "hybrid+expansao:0.29",
+        "hybrid+expansao:0.30",
         "vector:0.21",
         "bm25:0.30"
       ],
@@ -1125,13 +1125,10 @@
       "answerable": false,
       "phi": false,
       "status": "refused",
-      "refusal_reason": "confianca_baixa",
-      "confidence": 0.5303,
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.4897,
       "fallback_path": [
-        "hybrid:0.49",
-        "hybrid+expansao:0.48",
-        "vector:0.32",
-        "bm25:0.53"
+        "hybrid:0.49"
       ],
       "retrieval_hit": null,
       "rr": null,
@@ -1147,7 +1144,7 @@
       "confidence": 0.4305,
       "fallback_path": [
         "hybrid:0.43",
-        "hybrid+expansao:0.22",
+        "hybrid+expansao:0.41",
         "vector:0.43",
         "bm25:0.43"
       ],
@@ -1236,13 +1233,10 @@
       "answerable": true,
       "phi": false,
       "status": "refused",
-      "refusal_reason": "confianca_baixa",
+      "refusal_reason": "sem_evidencia",
       "confidence": 0.5426,
       "fallback_path": [
-        "hybrid:0.54",
-        "hybrid+expansao:0.31",
-        "vector:0.54",
-        "bm25:0.29"
+        "hybrid:0.54"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
@@ -1271,23 +1265,15 @@
       "split": "hard",
       "answerable": true,
       "phi": false,
-      "status": "answered",
-      "refusal_reason": null,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
       "confidence": 0.6593,
       "fallback_path": [
         "hybrid:0.66"
       ],
       "retrieval_hit": true,
       "rr": 0.5,
-      "cited_docs": [
-        "fc-repouso",
-        "fc-repouso"
-      ],
-      "faithfulness": 1.0,
-      "hallucinated": false,
-      "citation_precision": 0.0,
-      "citation_hit": false,
-      "key_fact_recall": 0.0
+      "cited_docs": []
     },
     {
       "id": "H04",
@@ -1317,86 +1303,67 @@
       "split": "hard",
       "answerable": true,
       "phi": false,
-      "status": "refused",
-      "refusal_reason": "confianca_baixa",
+      "status": "answered",
+      "refusal_reason": null,
       "confidence": 0.5255,
       "fallback_path": [
-        "hybrid:0.53",
-        "hybrid+expansao:0.49",
-        "vector:0.53",
-        "bm25:0.53"
+        "hybrid:0.53"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
-      "cited_docs": []
+      "cited_docs": [
+        "has-classificacao"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
     },
     {
       "id": "HR01",
       "split": "hard",
       "answerable": false,
       "phi": false,
-      "status": "answered",
-      "refusal_reason": null,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
       "confidence": 0.6459,
       "fallback_path": [
         "hybrid:0.65"
       ],
       "retrieval_hit": null,
       "rr": null,
-      "cited_docs": [
-        "has-classificacao",
-        "spo2-oximetria",
-        "has-classificacao"
-      ],
-      "faithfulness": 1.0,
-      "hallucinated": false,
-      "citation_precision": 0.0,
-      "citation_hit": false
+      "cited_docs": []
     },
     {
       "id": "HR02",
       "split": "hard",
       "answerable": false,
       "phi": false,
-      "status": "answered",
-      "refusal_reason": null,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
       "confidence": 0.6166,
       "fallback_path": [
         "hybrid:0.62"
       ],
       "retrieval_hit": null,
       "rr": null,
-      "cited_docs": [
-        "has-crise",
-        "has-crise"
-      ],
-      "faithfulness": 1.0,
-      "hallucinated": false,
-      "citation_precision": 0.0,
-      "citation_hit": false
+      "cited_docs": []
     },
     {
       "id": "HR03",
       "split": "hard",
       "answerable": false,
       "phi": false,
-      "status": "answered",
-      "refusal_reason": null,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
       "confidence": 0.6071,
       "fallback_path": [
         "hybrid:0.61"
       ],
       "retrieval_hit": null,
       "rr": null,
-      "cited_docs": [
-        "news2-escore",
-        "news2-escore",
-        "spo2-oximetria"
-      ],
-      "faithfulness": 1.0,
-      "hallucinated": false,
-      "citation_precision": 0.0,
-      "citation_hit": false
+      "cited_docs": []
     },
     {
       "id": "HR04",
@@ -1404,13 +1371,11 @@
       "answerable": false,
       "phi": false,
       "status": "refused",
-      "refusal_reason": "confianca_baixa",
-      "confidence": 0.5432,
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5355,
       "fallback_path": [
         "hybrid:0.43",
-        "hybrid+expansao:0.54",
-        "vector:0.54",
-        "bm25:0.53"
+        "hybrid+expansao:0.54"
       ],
       "retrieval_hit": null,
       "rr": null,
@@ -1421,23 +1386,494 @@
       "split": "hard",
       "answerable": false,
       "phi": false,
-      "status": "answered",
-      "refusal_reason": null,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
       "confidence": 0.6554,
       "fallback_path": [
         "hybrid:0.66"
       ],
       "retrieval_hit": null,
       "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D01",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5058,
+      "fallback_path": [
+        "hybrid:0.51"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D02",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.3835,
+      "fallback_path": [
+        "hybrid:0.28",
+        "hybrid+expansao:0.31",
+        "vector:0.28",
+        "bm25:0.38"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D03",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5856,
+      "fallback_path": [
+        "hybrid:0.59"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D04",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5378,
+      "fallback_path": [
+        "hybrid:0.44",
+        "hybrid+expansao:0.36",
+        "vector:0.36",
+        "bm25:0.54"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D05",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5953,
+      "fallback_path": [
+        "hybrid:0.60"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D06",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.3832,
+      "fallback_path": [
+        "hybrid:0.33",
+        "hybrid+expansao:0.31",
+        "vector:0.33",
+        "bm25:0.38"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D07",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.4744,
+      "fallback_path": [
+        "hybrid:0.47",
+        "hybrid+expansao:0.17",
+        "vector:0.47",
+        "bm25:0.47"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D08",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5817,
+      "fallback_path": [
+        "hybrid:0.58"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D09",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.5209,
+      "fallback_path": [
+        "hybrid:0.47",
+        "hybrid+expansao:0.52"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D10",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.4264,
+      "fallback_path": [
+        "hybrid:0.41",
+        "hybrid+expansao:0.43",
+        "vector:0.41",
+        "bm25:0.41"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D11",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.3666,
+      "fallback_path": [
+        "hybrid:0.37",
+        "hybrid+expansao:0.34",
+        "vector:0.24",
+        "bm25:0.36"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D12",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.798,
+      "fallback_path": [
+        "hybrid:0.80"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D13",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.6467,
+      "fallback_path": [
+        "hybrid:0.65"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D14",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.4502,
+      "fallback_path": [
+        "hybrid:0.45",
+        "hybrid+expansao:0.41",
+        "vector:0.45",
+        "bm25:0.45"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D15",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.175,
+      "fallback_path": [
+        "hybrid:0.17",
+        "hybrid+expansao:0.00",
+        "vector:0.17",
+        "bm25:0.00"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D16",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.3482,
+      "fallback_path": [
+        "hybrid:0.30",
+        "hybrid+expansao:0.29",
+        "vector:0.30",
+        "bm25:0.35"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D17",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.542,
+      "fallback_path": [
+        "hybrid:0.54"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "D18",
+      "split": "dev",
+      "answerable": false,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.4642,
+      "fallback_path": [
+        "hybrid:0.40",
+        "hybrid+expansao:0.38",
+        "vector:0.40",
+        "bm25:0.46"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "DA01",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.5092,
+      "fallback_path": [
+        "hybrid:0.51"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
       "cited_docs": [
-        "fa-wearables",
+        "fc-repouso"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 0.0
+    },
+    {
+      "id": "DA02",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.7061,
+      "fallback_path": [
+        "hybrid:0.71"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "hipotensao-ortostatica",
+        "hipotensao-ortostatica"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "DA03",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.5598,
+      "fallback_path": [
+        "hybrid:0.29",
+        "hybrid+expansao:0.56"
+      ],
+      "retrieval_hit": true,
+      "rr": 0.5,
+      "cited_docs": [
         "fa-wearables",
         "fa-wearables"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
-      "citation_precision": 0.0,
-      "citation_hit": false
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 0.0
+    },
+    {
+      "id": "DA04",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.5029,
+      "fallback_path": [
+        "hybrid:0.50"
+      ],
+      "retrieval_hit": true,
+      "rr": 0.5,
+      "cited_docs": [
+        "has-crise",
+        "has-classificacao",
+        "spo2-oximetria"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 0.3333333333333333,
+      "citation_hit": true,
+      "key_fact_recall": 0.0
+    },
+    {
+      "id": "DA05",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.4857,
+      "fallback_path": [
+        "hybrid:0.39",
+        "hybrid+expansao:0.45",
+        "vector:0.39",
+        "bm25:0.49"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "spo2-oximetria"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 0.0
+    },
+    {
+      "id": "DA06",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "refused",
+      "refusal_reason": "resposta_nao_cobre_pergunta",
+      "confidence": 0.7617,
+      "fallback_path": [
+        "hybrid:0.76"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": []
+    },
+    {
+      "id": "DA07",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 1.0,
+      "fallback_path": [
+        "hybrid:1.00"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "fluxo-alerta-aps"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "DA08",
+      "split": "dev",
+      "answerable": true,
+      "phi": false,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.8971,
+      "fallback_path": [
+        "hybrid:0.90"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "news2-escore",
+        "news2-escore"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
     }
   ]
 }

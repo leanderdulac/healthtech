@@ -28,7 +28,7 @@ import numpy as np
 from .corpus import Chunk, chunk_documents, load_corpus
 from .embeddings import Embedder, build_embedder
 from .faithfulness import check_faithfulness
-from .retrieval import HybridRetriever, Hit, VectorIndex, deterministic_variants
+from .retrieval import HybridRetriever, Hit, VectorIndex, concept_groups, deterministic_variants
 from .text import content_terms, split_sentences
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,10 @@ class RagConfig:
     max_answer_sentences: int = 3
     min_sentence_score: float = 0.25
     min_relative_fused: float = 0.85
-    confidence_threshold: float = 0.57  # calibrado no split dev (evaluation.calibrate_threshold)
+    # Cobertura da pergunta pelos trechos citados (ver ClinicalRAG.answer_coverage).
+    # Calibrada no split dev junto com o limiar de confiança.
+    min_answer_coverage: float = 0.608
+    confidence_threshold: float = 0.481  # calibrado no split dev (evaluation.calibrate_threshold)
     weights: tuple[float, float, float, float] = (0.50, 0.25, 0.15, 0.10)
 
 
@@ -79,6 +82,7 @@ class RagAnswer:
     review_status: str = "pendente_revisao_clinica"
     disclaimer: str = DISCLAIMER
     faithfulness: dict = field(default_factory=dict)
+    answer_coverage: Optional[float] = None
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -163,6 +167,49 @@ class ClinicalRAG:
             "consistency": round(cons, 4),
         }
         return round(float(conf), 4), comps
+
+    def answer_coverage(self, question: str, citations: list[dict]) -> float:
+        """Fração (ponderada por IDF) dos conceitos da pergunta presentes nos trechos citados.
+
+        Diferente da cobertura que entra na confiança (que olha os melhores
+        trechos recuperados), esta olha só o que a resposta cita: se um conceito-
+        chave da pergunta não aparece em nenhum trecho citado, a resposta não
+        responde a ela. Conceito fora do vocabulário do corpus pesa como o termo
+        mais raro.
+        """
+        groups = concept_groups(question)
+        if not groups or not citations:
+            return 0.0
+        idf = self.retriever.bm25.idf
+        max_idf = max(idf.values()) if idf else 1.0
+        cited_terms: set[str] = set()
+        for c in citations:
+            cited_terms.update(content_terms(f"{c['titulo']}. {c['secao']}. {c['trecho']}"))
+        total = got = 0.0
+        for g in groups:
+            w = max((idf.get(t, max_idf) for t in g), default=max_idf)
+            total += w
+            if g & cited_terms:
+                got += w
+        return got / total if total else 0.0
+
+    def diagnose(self, question: str) -> dict:
+        """Confiança (melhor etapa de fallback) e cobertura da resposta, sem recusar.
+
+        Usado pela calibração. Devolve ``phi=True`` sem buscar se a pergunta
+        traz dado de paciente.
+        """
+        if detect_phi(question):
+            return {"phi": True, "confidence": 0.0, "answer_coverage": 0.0}
+        best = (-1.0, [])
+        for name, extra in [("hybrid", False), ("hybrid", True), ("vector", False), ("bm25", False)]:
+            hits, diag = self.retriever.search(question, top_k=self.config.top_k, mode=name, extra_variants=extra)
+            conf, _ = self.confidence(question, hits, diag)
+            if conf > best[0]:
+                best = (conf, hits)
+        conf, hits = best
+        _text, cites = self._extractive(question, hits)
+        return {"phi": False, "confidence": conf, "answer_coverage": self.answer_coverage(question, cites)}
 
     # --------------------------------------------------------------- resposta
     def _extractive(self, question: str, hits: list[Hit]) -> tuple[str, list[dict]]:
@@ -293,6 +340,15 @@ class ClinicalRAG:
                 qh, "sem_evidencia", conf, comps, path,
                 "Os trechos recuperados não sustentam uma resposta. Encaminhe ao clínico responsável.",
             )
+        coverage = self.answer_coverage(question, citations)
+        if coverage < self.config.min_answer_coverage:
+            refused = self._refuse(
+                qh, "resposta_nao_cobre_pergunta", conf, comps, path,
+                "Os trechos encontrados não tratam do que foi perguntado. "
+                "Encaminhe a dúvida ao clínico responsável.",
+            )
+            refused.answer_coverage = round(coverage, 4)
+            return refused
         rep = check_faithfulness(text, contexts)
         if rep.hallucinated:
             return self._refuse(
@@ -310,4 +366,5 @@ class ClinicalRAG:
             fallback_path=path,
             generator=gen_name,
             faithfulness=rep.to_dict(),
+            answer_coverage=round(coverage, 4),
         )

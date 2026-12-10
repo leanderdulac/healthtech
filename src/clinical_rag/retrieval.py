@@ -136,6 +136,8 @@ SYNONYMS = {
     "pulseira": "wearable relógio smartwatch",
     "desmaio": "síncope",
     "tontura ao levantar": "hipotensão ortostática",
+    "tonto ao levantar": "hipotensão ortostática tontura",
+    "tonta ao levantar": "hipotensão ortostática tontura",
     "levantar": "ortostática posição em pé",
     "arritmia": "fibrilação atrial ritmo irregular",
     "ritmo irregular": "fibrilação atrial arritmia",
@@ -163,6 +165,43 @@ def deterministic_variants(question: str) -> list[str]:
     if kw and kw != folded:
         variants.append(kw)
     return list(dict.fromkeys(v for v in variants if v.strip()))
+
+
+# Palavras de conversa que não são conceito clínico: não entram na cobertura.
+CONVERSATIONAL_FILLERS = frozenset(
+    """
+    marcou mostrou mostra mostrando avisou acusou apontou deu fiquei fico ficou ficar fica
+    preocupar preocupo preocupado perigoso perigosa perigo significa significar dizer diz
+    parado parada sofa cadeira cama casa hoje agora ontem dia vez vezes coisa algo alguem
+    grave normal
+    """.split()
+)
+
+
+def concept_groups(question: str) -> list[set[str]]:
+    """Conceitos-chave da pergunta: um grupo por termo de conteúdo.
+
+    Cada grupo traz o termo (com stem) e seus equivalentes: a expansão de sigla
+    e os sinônimos leigos disparados por ele (``fc`` ~ frequência cardíaca,
+    ``smartwatch`` ~ relógio). Número puro não é conceito (é valor) e fica fora.
+    """
+    folded = fold(question)
+    words = re.findall(r"[a-z0-9]+", folded)
+    groups: dict[str, set[str]] = {}
+    for w in words:
+        terms = content_terms(w)
+        if not terms or terms[0][0].isdigit() or w in CONVERSATIONAL_FILLERS:
+            continue
+        g = groups.setdefault(terms[0], {terms[0]})
+        if w in ABBREVIATIONS:
+            g.update(content_terms(ABBREVIATIONS[w]))
+    for key, expansion in SYNONYMS.items():
+        if re.search(rf"\b{re.escape(key)}\b", folded):
+            extra = set(content_terms(expansion))
+            for t in content_terms(key):
+                if t in groups:
+                    groups[t].update(extra)
+    return list(groups.values())
 
 
 # --------------------------------------------------------------------- híbrido
