@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     read_api_key: str = ""
     # Chave read-only exclusiva do SM Click (escopo wearables:read). Revogável sem afetar a Web.
     smclick_read_api_key: str = ""
+    # Lembretes WhatsApp de plano de cuidado (SM Click). Chave SEPARADA da de leitura:
+    # escopo whatsapp:care_plan (buscar lembretes devidos e reportar status/relatos).
+    smclick_care_plan_api_key: str = ""
+    # Chave do BFF da Web para cadastrar planos/consentimento/agendas (escopo care_plan:write).
+    care_plan_write_api_key: str = ""
     auth_disabled: bool = False
     secret_salt: str = "default-salt"
     allowed_patient_ids: str = ""
@@ -49,6 +54,28 @@ class Settings(BaseSettings):
 
     # Telemetria em memória (fallback só sem DATABASE_URL)
     history_max_per_patient: int = 100
+
+    # WhatsApp — planos de cuidado e lembretes de medicação (SM Click).
+    # Tudo desligado por padrão. Ligar exige migração 008 aplicada, textos
+    # aprovados (decisões Next2U 10/12/2026). Ver docs/integrations/WHATSAPP_CARE_PLAN_SMCLICK.md
+    whatsapp_care_plan_enabled: bool = False
+    # pull = SM Click busca os devidos; push = o Core chama o SM Click (adaptador).
+    whatsapp_care_plan_mode: str = "pull"
+    # Push em dry-run nunca chama o provedor; só registra DRY_RUN no log de envios.
+    whatsapp_care_plan_dry_run: bool = True
+    # Versão dos textos aprovada clinicamente. Vazio = textos ainda propostos → não libera.
+    whatsapp_care_plan_templates_approved_version: str = ""
+    # Janela de envio no fuso do paciente (padrão conservador, pendente de decisão).
+    whatsapp_care_plan_window_start: str = "08:00"
+    whatsapp_care_plan_window_end: str = "20:00"
+    whatsapp_care_plan_max_per_patient_day: int = 6
+    whatsapp_care_plan_lookahead_minutes: int = 15
+    whatsapp_care_plan_grace_minutes: int = 60
+    whatsapp_care_plan_claim_lease_minutes: int = 10
+    # Push: endpoint/token do SM Click (só usados com enabled, mode=push e dry_run=false).
+    smclick_push_url: str = ""
+    smclick_push_token: str = ""
+    smclick_push_timeout_seconds: float = 10.0
 
     # Postgres operacional (Cloud SQL). Alias: OPERATIONAL_DATABASE_URL.
     database_url: str = ""
@@ -72,6 +99,12 @@ class Settings(BaseSettings):
         if mode not in {"secure", "full"}:
             return "secure"
         return mode
+
+    @field_validator("whatsapp_care_plan_mode")
+    @classmethod
+    def normalize_wa_mode(cls, v: str) -> str:
+        mode = (v or "pull").strip().lower()
+        return mode if mode in {"pull", "push"} else "pull"
 
     @property
     def is_production(self) -> bool:

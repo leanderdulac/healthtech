@@ -5,12 +5,19 @@ Escopos:
   - wearables:write  — ingestão de telemetria
   - wearables:read   — latest / history
   - admin            — search reindex / status / LGPD
+  - care_plan:write  — Web/BFF cadastra plano, consentimento WhatsApp e agendas
+  - whatsapp:care_plan — SM Click busca lembretes devidos e reporta status/relatos
 
 Chaves (exatas, comparadas com hmac.compare_digest — sem prefix matching):
   - ADMIN_API_KEY ou API_KEY → todos os escopos
   - INGEST_API_KEY → wearables:write
   - READ_API_KEY → wearables:read
   - SMCLICK_READ_API_KEY → wearables:read (exclusiva do SM Click)
+  - SMCLICK_CARE_PLAN_API_KEY → whatsapp:care_plan (SM Click; separada da de leitura)
+  - CARE_PLAN_WRITE_API_KEY → care_plan:write (BFF da Web)
+
+A chave de leitura do SM Click NUNCA ganha whatsapp:care_plan: ver um paciente
+não autoriza enviar conteúdo a ele por WhatsApp.
 """
 
 from __future__ import annotations
@@ -48,6 +55,12 @@ def _session_scopes(value):
     if _dashboard_session is None:
         return None
     return _dashboard_session.session_scopes_of(value)
+
+CARE_PLAN_WRITE_SCOPE = "care_plan:write"
+WHATSAPP_CARE_PLAN_SCOPE = "whatsapp:care_plan"
+ALL_SCOPES = frozenset(
+    {"wearables:write", "wearables:read", "admin", CARE_PLAN_WRITE_SCOPE, WHATSAPP_CARE_PLAN_SCOPE}
+)
 
 API_KEY_HEADER_NAME = "X-API-Key"
 api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
@@ -95,7 +108,7 @@ def get_key_scopes(provided_key: Optional[str], settings: Optional[Settings] = N
     settings = settings or get_settings()
 
     if settings.is_auth_disabled:
-        return {"wearables:write", "wearables:read", "admin"}
+        return set(ALL_SCOPES)
 
     if not provided_key:
         return set()
@@ -109,9 +122,11 @@ def get_key_scopes(provided_key: Optional[str], settings: Optional[Settings] = N
     ingest_key = (settings.ingest_api_key or "").strip()
     read_key = (settings.read_api_key or "").strip()
     smclick_key = (settings.smclick_read_api_key or "").strip()
+    smclick_care_key = (settings.smclick_care_plan_api_key or "").strip()
+    care_write_key = (settings.care_plan_write_api_key or "").strip()
 
     if admin_key and _safe_eq(provided_key, admin_key):
-        scopes.update(["wearables:write", "wearables:read", "admin"])
+        scopes.update(ALL_SCOPES)
 
     if ingest_key and _safe_eq(provided_key, ingest_key):
         scopes.add("wearables:write")
@@ -122,12 +137,20 @@ def get_key_scopes(provided_key: Optional[str], settings: Optional[Settings] = N
     if smclick_key and _safe_eq(provided_key, smclick_key):
         scopes.add("wearables:read")
 
+    if smclick_care_key and _safe_eq(provided_key, smclick_care_key):
+        scopes.add(WHATSAPP_CARE_PLAN_SCOPE)
+
+    if care_write_key and _safe_eq(provided_key, care_write_key):
+        scopes.add(CARE_PLAN_WRITE_SCOPE)
+
     # Dev-only: chaves de teste longas usadas nos testes unitários (nunca em prod)
     if not settings.is_production:
         dev_map = {
-            "ht_admin_test_key_32chars_long_token": {"wearables:write", "wearables:read", "admin"},
+            "ht_admin_test_key_32chars_long_token": set(ALL_SCOPES),
             "ht_ingest_test_key_32chars_long_token": {"wearables:write"},
             "ht_read_test_key_32chars_long_token": {"wearables:read"},
+            "ht_smclick_care_test_key_32chars_token": {WHATSAPP_CARE_PLAN_SCOPE},
+            "ht_care_write_test_key_32chars_token": {CARE_PLAN_WRITE_SCOPE},
         }
         if provided_key in dev_map:
             scopes.update(dev_map[provided_key])
@@ -295,6 +318,8 @@ def validate_api_keys_on_startup(settings: Optional[Settings] = None) -> None:
         settings.ingest_api_key,
         settings.read_api_key,
         settings.smclick_read_api_key,
+        settings.smclick_care_plan_api_key,
+        settings.care_plan_write_api_key,
     ]
     configured = [k for k in keys if k and k.strip()]
     if not configured:
