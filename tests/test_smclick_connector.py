@@ -314,11 +314,19 @@ def test_webhook_auth_instance_and_verification(env, hook):
     assert hook({"event": "chat-finished", "infos": {}}, register=False).json()["outcome"] == "IGNORED_EVENT"
 
 
-def test_webhook_disabled_returns_503(env):
-    app = create_app(replace(env["settings"], enabled=False), store=env["store"], core=env["cc"], smc=env["sc"])
+def test_webhook_disabled_drops_with_2xx_and_touches_nothing(env):
+    class Boom:
+        def __getattr__(self, name):
+            raise AssertionError("não deveria tocar em " + name)
+
+    app = create_app(replace(env["settings"], enabled=False), store=Boom(), core=Boom(), smc=Boom())
     tok = env["settings"].webhook_path_token()
-    r = TestClient(app).post(f"/smclick/webhook/{tok}", json=msg_event("new-chat-message", "m", from_me=False))
-    assert r.status_code == 503
+    c = TestClient(app)
+    r = c.post(f"/smclick/webhook/{tok}", json=msg_event("new-chat-message", "m", from_me=False, text="sair"))
+    assert r.status_code == 200 and r.json()["outcome"] == "DISABLED_DROPPED"
+    assert c.post(f"/smclick/webhook/{'x' * 64}", json={}).status_code == 404
+    assert c.post(f"/smclick/webhook/{tok}", content=b"nao-json").status_code == 200
+    assert env["core"].calls == []
 
 
 def test_sent_event_binds_and_posts_sent_once(env, hook):

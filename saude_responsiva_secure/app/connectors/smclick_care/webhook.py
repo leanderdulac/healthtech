@@ -309,6 +309,10 @@ def create_app(settings: Optional[ConnectorSettings] = None, *, store: Optional[
             check_token(settings, token)
             if not limiter.allow():
                 raise Rejected(429, "rate_limited")
+            if not settings.enabled:
+                # Conector desligado: responde 2xx rápido (o SM Click só reenvia 1x e depois exige
+                # reenvio manual) e DESCARTA o evento: sem leitura do corpo, sem banco, sem Core, sem log de conteúdo.
+                return {"ok": True, "outcome": "DISABLED_DROPPED"}
             raw = await request.body()
             if len(raw) > MAX_BODY_BYTES:
                 raise Rejected(413, "too_large")

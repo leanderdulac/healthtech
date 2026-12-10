@@ -25,6 +25,7 @@ com a mesma chave que o SM Click usaria, `next2u-smclick-care-plan-key`). Testes
      modelo não aprovado, telefone inválido, ou já há envio sem confirmação para o mesmo telefone (evita ambiguidade).
 2. **Receptor de webhook** (`... serve`, serviço Cloud Run próprio, `POST /smclick/webhook/{token}`):
    - token de 64 hex no caminho (HMAC do `SMCLICK_WEBHOOK_SECRET`), erro → 404; limite 300 req/min; corpo ≤ 256 KB;
+   - **desligado (`SMCLICK_CONNECTOR_ENABLED=false`): responde 200 `DISABLED_DROPPED` sem ler o corpo, sem banco, sem Core e sem log de conteúdo** (o evento é descartado);
    - só a instância `SMCLICK_INSTANCE_ID`; só eventos `new-chat-message*`; confere a mensagem na API
      (`GET /attendances/chats/message?protocol=`) antes de qualquer efeito;
    - `processing`/`sent` de um `template` nosso → vincula o ID do SM Click ao dispatch (único candidato aceito
@@ -64,6 +65,7 @@ com a mesma chave que o SM Click usaria, `next2u-smclick-care-plan-key`). Testes
 8. Garantias de entrega do webhook: reenvios, duplicatas, ID único de evento, IPs de origem para validar.
 9. Ordem `{{1}} {{2}} {{3}}` dos modelos aprovados = `nome, conteudo, quando` (proposta do PDF do Rafael, seções 03/04).
 
+Modelos submetidos à Meta em 10/12/2026 (texto idêntico aos do Core; variáveis `{{n}}` = só as variáveis presentes na ordem nome, conteudo, quando; botões de resposta rápida = rótulos `REPLY_OPTIONS_*`).
 Nota de modelo: o rodapé da Meta aceita 80 caracteres; o texto de emergência/SAIR (91) vai no **fim do corpo**.
 
 ## Guia de implantação (desligado) — NÃO executado
