@@ -49,6 +49,7 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "text.py",
         "embeddings.py",
         "corpus.py",
+        "lay.py",
         "retrieval.py",
         "faithfulness.py",
         "engine.py",

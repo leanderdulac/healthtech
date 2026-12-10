@@ -28,8 +28,9 @@ import numpy as np
 from .corpus import Chunk, chunk_documents, load_corpus
 from .embeddings import Embedder, build_embedder
 from .faithfulness import check_faithfulness
+from .lay import scope_guard
 from .retrieval import HybridRetriever, Hit, VectorIndex, concept_groups, deterministic_variants
-from .text import content_terms, split_sentences
+from .text import content_terms, fold, split_sentences
 
 logger = logging.getLogger(__name__)
 
@@ -59,11 +60,12 @@ class RagConfig:
     context_k: int = 3
     max_answer_sentences: int = 3
     min_sentence_score: float = 0.25
+    scope_guards: bool = True  # guardas determinísticas (urgência, dose, população, conduta)
     min_relative_fused: float = 0.85
     # Cobertura da pergunta pelos trechos citados (ver ClinicalRAG.answer_coverage).
     # Calibrada no split dev junto com o limiar de confiança.
-    min_answer_coverage: float = 0.608
-    confidence_threshold: float = 0.481  # calibrado no split dev (evaluation.calibrate_threshold)
+    min_answer_coverage: float = 0.558
+    confidence_threshold: float = 0.534  # calibrado no split dev (evaluation.calibrate_threshold)
     weights: tuple[float, float, float, float] = (0.50, 0.25, 0.15, 0.10)
 
 
@@ -180,16 +182,22 @@ class ClinicalRAG:
         groups = concept_groups(question)
         if not groups or not citations:
             return 0.0
-        idf = self.retriever.bm25.idf
-        max_idf = max(idf.values()) if idf else 1.0
         cited_terms: set[str] = set()
         for c in citations:
             cited_terms.update(content_terms(f"{c['titulo']}. {c['secao']}. {c['trecho']}"))
+        return self._group_cov(groups, cited_terms)
+
+    def _group_cov(self, groups: list[set[str]], terms: set[str]) -> float:
+        """Fração, ponderada por IDF, dos conceitos com ao menos um termo em ``terms``."""
+        if not groups:
+            return 0.0
+        idf = self.retriever.bm25.idf
+        max_idf = max(idf.values()) if idf else 1.0
         total = got = 0.0
         for g in groups:
             w = max((idf.get(t, max_idf) for t in g), default=max_idf)
             total += w
-            if g & cited_terms:
+            if g & terms:
                 got += w
         return got / total if total else 0.0
 
@@ -201,6 +209,8 @@ class ClinicalRAG:
         """
         if detect_phi(question):
             return {"phi": True, "confidence": 0.0, "answer_coverage": 0.0}
+        if self.config.scope_guards and scope_guard(fold(question)) is not None:
+            return {"phi": True, "guard": True, "confidence": 0.0, "answer_coverage": 0.0}
         best = (-1.0, [])
         for name, extra in [("hybrid", False), ("hybrid", True), ("vector", False), ("bm25", False)]:
             hits, diag = self.retriever.search(question, top_k=self.config.top_k, mode=name, extra_variants=extra)
@@ -212,31 +222,32 @@ class ClinicalRAG:
         return {"phi": False, "confidence": conf, "answer_coverage": self.answer_coverage(question, cites)}
 
     # --------------------------------------------------------------- resposta
+    def _sentences(self, chunk: Chunk):
+        """Frases do trecho e seus vetores, em cache (o corpus é imutável por instância)."""
+        cache = self.__dict__.setdefault("_sent_cache", {})
+        if chunk.chunk_id not in cache:
+            sents = split_sentences(chunk.text)
+            cache[chunk.chunk_id] = (sents, self.retriever.embedder.encode(sents) if sents else None)
+        return cache[chunk.chunk_id]
+
     def _extractive(self, question: str, hits: list[Hit]) -> tuple[str, list[dict]]:
         idf = self.retriever.bm25.idf
         max_idf = max(idf.values()) if idf else 1.0
-        qterms: set[str] = set()
-        for v in deterministic_variants(question):
-            qterms.update(content_terms(v))
-        qtotal = sum(idf.get(t, max_idf) for t in qterms) or 1.0
+        groups = concept_groups(question)
         qvec = self.retriever.embedder.encode([question])[0]
-        orig_terms = set(content_terms(question))
-        orig_total = sum(idf.get(t, max_idf) for t in orig_terms) or 1.0
         top_fused = hits[0].fused if hits else 0.0
         candidates = []
         for ci, h in enumerate(hits[: self.config.context_k], start=1):
             if ci > 1 and h.fused < self.config.min_relative_fused * top_fused:
                 continue
-            sents = split_sentences(h.chunk.text)
+            sents, svecs = self._sentences(h.chunk)
             if not sents:
                 continue
-            svecs = self.retriever.embedder.encode(sents)
+            head = set(content_terms(h.chunk.title + " " + h.chunk.section))
             for si, s in enumerate(sents):
-                st = set(content_terms(s))
-                ctx = st | set(content_terms(h.chunk.title + " " + h.chunk.section))
-                lex = sum(idf.get(t, max_idf) for t in qterms if t in st) / qtotal
-                orig = sum(idf.get(t, max_idf) for t in orig_terms if t in ctx) / orig_total
-                score = 0.5 * lex + 0.5 * orig + 0.3 * float(svecs[si] @ qvec) + (0.1 if ci == 1 else 0.0)
+                ctx = set(content_terms(s)) | head
+                gcov = self._group_cov(groups, ctx)
+                score = 0.7 * gcov + 0.3 * float(svecs[si] @ qvec) + (0.1 if ci == 1 else 0.0)
                 candidates.append((score, ci, si, s))
         candidates.sort(key=lambda x: -x[0])
         chosen, per_chunk = [], {}
@@ -295,6 +306,10 @@ class ClinicalRAG:
                 "A pergunta parece conter dado de paciente. Reformule sem identificar ninguém.",
             )
 
+        guard = scope_guard(fold(question)) if self.config.scope_guards else None
+        if guard is not None:
+            return self._refuse(qh, guard.reason, 0.0, {"guarda": guard.reason}, [], guard.message)
+
         stages = [("hybrid", False), ("hybrid+expansao", True), ("vector", False), ("bm25", False)]
         path: list[str] = []
         best = (-1.0, {}, [], {})
@@ -305,8 +320,8 @@ class ClinicalRAG:
             path.append(f"{name}:{conf:.2f}")
             if conf > best[0]:
                 best = (conf, comps, hits, diag)
-            if conf >= self.config.confidence_threshold:
-                break
+        # usa a melhor etapa (como a calibração mede), não a primeira que passa:
+        # assim confiança e cobertura da resposta vêm sempre do mesmo conjunto de trechos
         conf, comps, hits, _diag = best
         if conf < self.config.confidence_threshold:
             return self._refuse(

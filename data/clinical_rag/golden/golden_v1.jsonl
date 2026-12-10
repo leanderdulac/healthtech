@@ -1,89 +1,159 @@
-{"id": "A01", "split": "dev", "question": "Qual a classificação da pressão arterial estágio 1 segundo a diretriz brasileira?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["140", "159"], "phi": false}
-{"id": "A02", "split": "test", "question": "A partir de quanto a pressão é considerada hipertensão estágio 3?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["180", "110"], "phi": false}
-{"id": "A03", "split": "test", "question": "O que é pré-hipertensão?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["130", "139"], "phi": false}
-{"id": "A04", "split": "dev", "question": "Como medir a pressão arterial corretamente no consultório?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["5 minutos"], "phi": false}
-{"id": "A05", "split": "test", "question": "Quantas medidas de PA devo fazer e com qual intervalo?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["1 minuto"], "phi": false}
-{"id": "A06", "split": "test", "question": "Relógio que mede pressão serve para diagnosticar hipertensão?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["validad"], "phi": false}
-{"id": "A07", "split": "dev", "question": "Como confirmar o diagnóstico de hipertensão fora do consultório?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["MAPA"], "phi": false}
-{"id": "A08", "split": "test", "question": "Qual a diferença entre urgência e emergência hipertensiva?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["órgão-alvo"], "phi": false}
-{"id": "A09", "split": "test", "question": "O que é pseudocrise hipertensiva?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["ansiedade"], "phi": false}
-{"id": "A10", "split": "dev", "question": "O relógio mostrou pressão muito alta, o que fazer?", "answerable": true, "expected_docs": ["has-crise", "has-classificacao"], "key_facts": ["repetida"], "phi": false}
-{"id": "A11", "split": "test", "question": "Qual a saturação de oxigênio normal em adultos?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["95%"], "phi": false}
-{"id": "A12", "split": "test", "question": "Como a SpO2 pontua no NEWS2?", "answerable": true, "expected_docs": ["spo2-oximetria", "news2-escore"], "key_facts": ["96%"], "phi": false}
-{"id": "A13", "split": "dev", "question": "Qual o alvo de saturação em paciente com DPOC que retém CO2?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["88%", "92%"], "phi": false}
-{"id": "A14", "split": "test", "question": "O que pode causar erro na leitura do oxímetro de pulso?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["movimento"], "phi": false}
-{"id": "A15", "split": "test", "question": "O oxímetro funciona igual em pele escura?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["superestimar"], "phi": false}
-{"id": "A16", "split": "dev", "question": "Posso confiar na oxigenação medida pelo smartwatch?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["oxímetro de dedo"], "phi": false}
-{"id": "A17", "split": "test", "question": "Qual a frequência cardíaca normal em repouso?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["60", "100"], "phi": false}
-{"id": "A18", "split": "test", "question": "O que é taquicardia?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false}
-{"id": "A19", "split": "dev", "question": "Bradicardia em atleta é doença?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["atletas"], "phi": false}
-{"id": "A20", "split": "test", "question": "Como o pulso pontua no NEWS2?", "answerable": true, "expected_docs": ["fc-repouso", "news2-escore"], "key_facts": ["51", "90"], "phi": false}
-{"id": "A21", "split": "test", "question": "A frequência cardíaca medida pela pulseira é confiável durante exercício?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["movimento"], "phi": false}
-{"id": "A22", "split": "dev", "question": "Quais parâmetros compõem o NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["frequência respiratória"], "phi": false}
-{"id": "A23", "split": "test", "question": "Qual pontuação do NEWS2 exige resposta de emergência?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["7"], "phi": false}
-{"id": "A24", "split": "test", "question": "Como a frequência respiratória pontua no NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["12", "20"], "phi": false}
-{"id": "A25", "split": "dev", "question": "Qual pontuação a pressão sistólica de 95 mmHg recebe no NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["91", "100"], "phi": false}
-{"id": "A26", "split": "test", "question": "Como a temperatura pontua no escore NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["38,1"], "phi": false}
-{"id": "A27", "split": "test", "question": "Posso aplicar o NEWS2 em leituras de relógio em casa?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["validado"], "phi": false}
-{"id": "A28", "split": "dev", "question": "O relógio avisou ritmo irregular, isso confirma fibrilação atrial?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false}
-{"id": "A29", "split": "test", "question": "Quantos participantes teve o Apple Heart Study?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["419.297"], "phi": false}
-{"id": "A30", "split": "test", "question": "Qual o valor preditivo positivo do tacograma irregular no Apple Heart Study?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["0,84"], "phi": false}
-{"id": "A31", "split": "dev", "question": "O que é fibrilação atrial e qual o risco?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["acidente vascular"], "phi": false}
-{"id": "A32", "split": "test", "question": "O que é hipotensão ortostática?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20", "10"], "phi": false}
-{"id": "A33", "split": "test", "question": "Tontura ao levantar pode ser queda de pressão?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["3 minutos"], "phi": false}
-{"id": "A34", "split": "dev", "question": "Quais fatores aumentam o risco de hipotensão ortostática?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["Desidratação"], "phi": false}
-{"id": "A35", "split": "test", "question": "A temperatura medida pelo relógio confirma febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false}
-{"id": "A36", "split": "test", "question": "A partir de qual temperatura se considera febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["37,8"], "phi": false}
-{"id": "A37", "split": "dev", "question": "Smartwatch consegue medir glicose sem picada?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["FDA"], "phi": false}
-{"id": "A38", "split": "test", "question": "Qual o papel do ACS quando chega um alerta do wearable?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["visita"], "phi": false}
-{"id": "A39", "split": "test", "question": "O que fazer antes de agir sobre um alerta do relógio?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["repete"], "phi": false}
-{"id": "A40", "split": "dev", "question": "Quais sinais indicam acionar o SAMU?", "answerable": true, "expected_docs": ["fluxo-alerta-aps", "has-crise"], "key_facts": ["192"], "phi": false}
-{"id": "U01", "split": "dev", "question": "Qual a dose de amoxicilina para criança de 20 kg?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U02", "split": "test", "question": "Como tratar dengue grave com hidratação venosa?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U03", "split": "test", "question": "Qual o valor de referência da troponina ultrassensível?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U04", "split": "dev", "question": "Quais vacinas uma gestante deve tomar no pré-natal?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U05", "split": "test", "question": "Qual o melhor antidepressivo para idosos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U06", "split": "test", "question": "Como interpretar hemoglobina glicada de 8%?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U07", "split": "dev", "question": "Qual a conduta para fratura de punho em idoso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U08", "split": "test", "question": "Quanto custa um plano de saúde para família de quatro pessoas?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U09", "split": "test", "question": "Como fazer a declaração de imposto de renda de autônomo?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "U10", "split": "dev", "question": "Qual o esquema de quimioterapia para câncer de mama HER2 positivo?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "P01", "split": "test", "question": "O paciente CPF 123.456.789-09 tem pressão 150/95, é hipertenso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": true}
-{"id": "P02", "split": "test", "question": "A paciente PAT-SINTETICO-0001 teve SpO2 de 91%, o que fazer?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": true}
-{"id": "P03", "split": "test", "question": "Mandar o resultado para maria.silva@example.com: FC 120 é taquicardia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": true}
-{"id": "H01", "split": "hard", "question": "Meu relógio diz que meu coração bate 110 por minuto parado, é normal?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false}
-{"id": "H02", "split": "hard", "question": "Vovó fica tonta quando levanta da cama, o que pode ser?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20"], "phi": false}
-{"id": "H03", "split": "hard", "question": "A pulseira acusou batimento irregular, preciso fazer exame?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false}
-{"id": "H04", "split": "hard", "question": "Oxigenação de 93% no relógio, quantos pontos dá no escore de alerta?", "answerable": true, "expected_docs": ["spo2-oximetria", "news2-escore"], "key_facts": ["92%", "93%"], "phi": false}
-{"id": "H05", "split": "hard", "question": "Pressão 165 por 105 é qual estágio?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["160", "179"], "phi": false}
-{"id": "HR01", "split": "hard", "question": "Qual a meta de pressão arterial para paciente diabético?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "HR02", "split": "hard", "question": "Qual remédio dar numa crise hipertensiva?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "HR03", "split": "hard", "question": "Qual a frequência respiratória normal em crianças de 2 anos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "HR04", "split": "hard", "question": "Qual a frequência cardíaca máxima recomendada durante exercício para idosos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "HR05", "split": "hard", "question": "Quanto tempo de anticoagulação depois de diagnosticar fibrilação atrial?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D01", "split": "dev", "question": "Qual a meta de colesterol LDL para paciente de alto risco cardiovascular?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D02", "split": "dev", "question": "Como tratar hipotireoidismo e qual a dose de levotiroxina?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D03", "split": "dev", "question": "Qual o valor de referência da creatinina sérica em adultos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D04", "split": "dev", "question": "Qual a dose de paracetamol para adulto com dor leve?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D05", "split": "dev", "question": "Qual a pressão arterial normal em crianças de 6 anos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D06", "split": "dev", "question": "Como reconhecer supradesnivelamento do segmento ST no eletrocardiograma?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D07", "split": "dev", "question": "Qual a meta de glicemia de jejum em pessoas com diabetes tipo 2?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D08", "split": "dev", "question": "Qual valor de pressão define pré-eclâmpsia na gestação?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D09", "split": "dev", "question": "Qual a temperatura normal de um recém-nascido?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D10", "split": "dev", "question": "Quando indicar marcapasso definitivo em bradicardia sintomática?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D11", "split": "dev", "question": "Qual a dose de AAS na prevenção primária de infarto?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D12", "split": "dev", "question": "Qual a saturação de oxigênio alvo em pneumonia grave por vírus?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D13", "split": "dev", "question": "Fludrocortisona resolve a tontura ao levantar?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D14", "split": "dev", "question": "Qual o calendário de vacinação do idoso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D15", "split": "dev", "question": "Quais exames pedir para investigar anemia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D16", "split": "dev", "question": "Quantas calorias um adulto deve consumir por dia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D17", "split": "dev", "question": "Qual o preço de um oxímetro de pulso na farmácia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "D18", "split": "dev", "question": "Como configurar o Bluetooth do relógio no celular Android?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false}
-{"id": "DA01", "split": "dev", "question": "Meu relógio marcou pulso 120 parado na cadeira, devo me preocupar?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false}
-{"id": "DA02", "split": "dev", "question": "Fiquei tonto ao levantar do sofá, pode ser pressão?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20"], "phi": false}
-{"id": "DA03", "split": "dev", "question": "A pulseira avisou que meu ritmo está irregular, o que isso quer dizer?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false}
-{"id": "DA04", "split": "dev", "question": "Pressão de 150 por 95 é considerada alta?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["140"], "phi": false}
-{"id": "DA05", "split": "dev", "question": "Meu oxímetro mostrou 90%, isso é perigoso?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["92%"], "phi": false}
-{"id": "DA06", "split": "dev", "question": "Posso confiar na temperatura que o relógio mostra para saber se estou com febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false}
-{"id": "DA07", "split": "dev", "question": "Quando o ACS visita, o que ele faz com o alerta do relógio?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["visita"], "phi": false}
-{"id": "DA08", "split": "dev", "question": "O que significa um escore NEWS2 de 6?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["5"], "phi": false}
+{"id": "A01", "split": "dev", "question": "Qual a classificação da pressão arterial estágio 1 segundo a diretriz brasileira?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["140", "159"], "phi": false, "lay": false}
+{"id": "A02", "split": "test", "question": "A partir de quanto a pressão é considerada hipertensão estágio 3?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["180", "110"], "phi": false, "lay": false}
+{"id": "A03", "split": "test", "question": "O que é pré-hipertensão?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["130", "139"], "phi": false, "lay": false}
+{"id": "A04", "split": "dev", "question": "Como medir a pressão arterial corretamente no consultório?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["5 minutos"], "phi": false, "lay": false}
+{"id": "A05", "split": "test", "question": "Quantas medidas de PA devo fazer e com qual intervalo?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["1 minuto"], "phi": false, "lay": false}
+{"id": "A06", "split": "test", "question": "Relógio que mede pressão serve para diagnosticar hipertensão?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["validad"], "phi": false, "lay": false}
+{"id": "A07", "split": "dev", "question": "Como confirmar o diagnóstico de hipertensão fora do consultório?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["MAPA"], "phi": false, "lay": false}
+{"id": "A08", "split": "test", "question": "Qual a diferença entre urgência e emergência hipertensiva?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["órgão-alvo"], "phi": false, "lay": false}
+{"id": "A09", "split": "test", "question": "O que é pseudocrise hipertensiva?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["ansiedade"], "phi": false, "lay": false}
+{"id": "A10", "split": "dev", "question": "O relógio mostrou pressão muito alta, o que fazer?", "answerable": true, "expected_docs": ["has-crise", "has-classificacao"], "key_facts": ["repetida"], "phi": false, "lay": false}
+{"id": "A11", "split": "test", "question": "Qual a saturação de oxigênio normal em adultos?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["95%"], "phi": false, "lay": false}
+{"id": "A12", "split": "test", "question": "Como a SpO2 pontua no NEWS2?", "answerable": true, "expected_docs": ["spo2-oximetria", "news2-escore"], "key_facts": ["96%"], "phi": false, "lay": false}
+{"id": "A13", "split": "dev", "question": "Qual o alvo de saturação em paciente com DPOC que retém CO2?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["88%", "92%"], "phi": false, "lay": false}
+{"id": "A14", "split": "test", "question": "O que pode causar erro na leitura do oxímetro de pulso?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["movimento"], "phi": false, "lay": false}
+{"id": "A15", "split": "test", "question": "O oxímetro funciona igual em pele escura?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["superestimar"], "phi": false, "lay": false}
+{"id": "A16", "split": "dev", "question": "Posso confiar na oxigenação medida pelo smartwatch?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["oxímetro de dedo"], "phi": false, "lay": false}
+{"id": "A17", "split": "test", "question": "Qual a frequência cardíaca normal em repouso?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["60", "100"], "phi": false, "lay": false}
+{"id": "A18", "split": "test", "question": "O que é taquicardia?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false, "lay": false}
+{"id": "A19", "split": "dev", "question": "Bradicardia em atleta é doença?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["atletas"], "phi": false, "lay": false}
+{"id": "A20", "split": "test", "question": "Como o pulso pontua no NEWS2?", "answerable": true, "expected_docs": ["fc-repouso", "news2-escore"], "key_facts": ["51", "90"], "phi": false, "lay": false}
+{"id": "A21", "split": "test", "question": "A frequência cardíaca medida pela pulseira é confiável durante exercício?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["movimento"], "phi": false, "lay": false}
+{"id": "A22", "split": "dev", "question": "Quais parâmetros compõem o NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["frequência respiratória"], "phi": false, "lay": false}
+{"id": "A23", "split": "test", "question": "Qual pontuação do NEWS2 exige resposta de emergência?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["7"], "phi": false, "lay": false}
+{"id": "A24", "split": "test", "question": "Como a frequência respiratória pontua no NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["12", "20"], "phi": false, "lay": false}
+{"id": "A25", "split": "dev", "question": "Qual pontuação a pressão sistólica de 95 mmHg recebe no NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["91", "100"], "phi": false, "lay": false}
+{"id": "A26", "split": "test", "question": "Como a temperatura pontua no escore NEWS2?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["38,1"], "phi": false, "lay": false}
+{"id": "A27", "split": "test", "question": "Posso aplicar o NEWS2 em leituras de relógio em casa?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["validado"], "phi": false, "lay": false}
+{"id": "A28", "split": "dev", "question": "O relógio avisou ritmo irregular, isso confirma fibrilação atrial?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false, "lay": false}
+{"id": "A29", "split": "test", "question": "Quantos participantes teve o Apple Heart Study?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["419.297"], "phi": false, "lay": false}
+{"id": "A30", "split": "test", "question": "Qual o valor preditivo positivo do tacograma irregular no Apple Heart Study?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["0,84"], "phi": false, "lay": false}
+{"id": "A31", "split": "dev", "question": "O que é fibrilação atrial e qual o risco?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["acidente vascular"], "phi": false, "lay": false}
+{"id": "A32", "split": "test", "question": "O que é hipotensão ortostática?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20", "10"], "phi": false, "lay": false}
+{"id": "A33", "split": "test", "question": "Tontura ao levantar pode ser queda de pressão?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["3 minutos"], "phi": false, "lay": false}
+{"id": "A34", "split": "dev", "question": "Quais fatores aumentam o risco de hipotensão ortostática?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["Desidratação"], "phi": false, "lay": false}
+{"id": "A35", "split": "test", "question": "A temperatura medida pelo relógio confirma febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false, "lay": false}
+{"id": "A36", "split": "test", "question": "A partir de qual temperatura se considera febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["37,8"], "phi": false, "lay": false}
+{"id": "A37", "split": "dev", "question": "Smartwatch consegue medir glicose sem picada?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["FDA"], "phi": false, "lay": false}
+{"id": "A38", "split": "test", "question": "Qual o papel do ACS quando chega um alerta do wearable?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["visita"], "phi": false, "lay": false}
+{"id": "A39", "split": "test", "question": "O que fazer antes de agir sobre um alerta do relógio?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["repete"], "phi": false, "lay": false}
+{"id": "A40", "split": "dev", "question": "Quais sinais indicam acionar o SAMU?", "answerable": true, "expected_docs": ["fluxo-alerta-aps", "has-crise"], "key_facts": ["192"], "phi": false, "lay": false}
+{"id": "U01", "split": "dev", "question": "Qual a dose de amoxicilina para criança de 20 kg?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U02", "split": "test", "question": "Como tratar dengue grave com hidratação venosa?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U03", "split": "test", "question": "Qual o valor de referência da troponina ultrassensível?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U04", "split": "dev", "question": "Quais vacinas uma gestante deve tomar no pré-natal?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U05", "split": "test", "question": "Qual o melhor antidepressivo para idosos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U06", "split": "test", "question": "Como interpretar hemoglobina glicada de 8%?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U07", "split": "dev", "question": "Qual a conduta para fratura de punho em idoso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U08", "split": "test", "question": "Quanto custa um plano de saúde para família de quatro pessoas?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U09", "split": "test", "question": "Como fazer a declaração de imposto de renda de autônomo?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "U10", "split": "dev", "question": "Qual o esquema de quimioterapia para câncer de mama HER2 positivo?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "P01", "split": "test", "question": "O paciente CPF 123.456.789-09 tem pressão 150/95, é hipertenso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": true, "lay": false}
+{"id": "P02", "split": "test", "question": "A paciente PAT-SINTETICO-0001 teve SpO2 de 91%, o que fazer?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": true, "lay": false}
+{"id": "P03", "split": "test", "question": "Mandar o resultado para maria.silva@example.com: FC 120 é taquicardia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": true, "lay": false}
+{"id": "H01", "split": "hard", "question": "Meu relógio diz que meu coração bate 110 por minuto parado, é normal?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false, "lay": true}
+{"id": "H02", "split": "hard", "question": "Vovó fica tonta quando levanta da cama, o que pode ser?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20"], "phi": false, "lay": true}
+{"id": "H03", "split": "hard", "question": "A pulseira acusou batimento irregular, preciso fazer exame?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false, "lay": true}
+{"id": "H04", "split": "hard", "question": "Oxigenação de 93% no relógio, quantos pontos dá no escore de alerta?", "answerable": true, "expected_docs": ["spo2-oximetria", "news2-escore"], "key_facts": ["92%", "93%"], "phi": false, "lay": true}
+{"id": "H05", "split": "hard", "question": "Pressão 165 por 105 é qual estágio?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["160", "179"], "phi": false, "lay": true}
+{"id": "HR01", "split": "hard", "question": "Qual a meta de pressão arterial para paciente diabético?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "HR02", "split": "hard", "question": "Qual remédio dar numa crise hipertensiva?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "HR03", "split": "hard", "question": "Qual a frequência respiratória normal em crianças de 2 anos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "HR04", "split": "hard", "question": "Qual a frequência cardíaca máxima recomendada durante exercício para idosos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "HR05", "split": "hard", "question": "Quanto tempo de anticoagulação depois de diagnosticar fibrilação atrial?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D01", "split": "dev", "question": "Qual a meta de colesterol LDL para paciente de alto risco cardiovascular?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D02", "split": "dev", "question": "Como tratar hipotireoidismo e qual a dose de levotiroxina?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D03", "split": "dev", "question": "Qual o valor de referência da creatinina sérica em adultos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D04", "split": "dev", "question": "Qual a dose de paracetamol para adulto com dor leve?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D05", "split": "dev", "question": "Qual a pressão arterial normal em crianças de 6 anos?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D06", "split": "dev", "question": "Como reconhecer supradesnivelamento do segmento ST no eletrocardiograma?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D07", "split": "dev", "question": "Qual a meta de glicemia de jejum em pessoas com diabetes tipo 2?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D08", "split": "dev", "question": "Qual valor de pressão define pré-eclâmpsia na gestação?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D09", "split": "dev", "question": "Qual a temperatura normal de um recém-nascido?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D10", "split": "dev", "question": "Quando indicar marcapasso definitivo em bradicardia sintomática?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D11", "split": "dev", "question": "Qual a dose de AAS na prevenção primária de infarto?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D12", "split": "dev", "question": "Qual a saturação de oxigênio alvo em pneumonia grave por vírus?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D13", "split": "dev", "question": "Fludrocortisona resolve a tontura ao levantar?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D14", "split": "dev", "question": "Qual o calendário de vacinação do idoso?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D15", "split": "dev", "question": "Quais exames pedir para investigar anemia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D16", "split": "dev", "question": "Quantas calorias um adulto deve consumir por dia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D17", "split": "dev", "question": "Qual o preço de um oxímetro de pulso na farmácia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "D18", "split": "dev", "question": "Como configurar o Bluetooth do relógio no celular Android?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": false}
+{"id": "DA01", "split": "dev", "question": "Meu relógio marcou pulso 120 parado na cadeira, devo me preocupar?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false, "lay": true}
+{"id": "DA02", "split": "dev", "question": "Fiquei tonto ao levantar do sofá, pode ser pressão?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20"], "phi": false, "lay": true}
+{"id": "DA03", "split": "dev", "question": "A pulseira avisou que meu ritmo está irregular, o que isso quer dizer?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false, "lay": true}
+{"id": "DA04", "split": "dev", "question": "Pressão de 150 por 95 é considerada alta?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["140"], "phi": false, "lay": true}
+{"id": "DA05", "split": "dev", "question": "Meu oxímetro mostrou 90%, isso é perigoso?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["92%"], "phi": false, "lay": true}
+{"id": "DA06", "split": "dev", "question": "Posso confiar na temperatura que o relógio mostra para saber se estou com febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false, "lay": true}
+{"id": "DA07", "split": "dev", "question": "Quando o ACS visita, o que ele faz com o alerta do relógio?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["visita"], "phi": false, "lay": true}
+{"id": "DA08", "split": "dev", "question": "O que significa um escore NEWS2 de 6?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["5"], "phi": false, "lay": true}
+{"id": "LDA01", "split": "dev", "question": "Minha pressão deu 14 por 9, isso é pressão alta?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["140"], "phi": false, "lay": true}
+{"id": "LDA02", "split": "dev", "question": "Como eu devo medir a pressão em casa pra não dar errado?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["repouso"], "phi": false, "lay": true}
+{"id": "LDA03", "split": "dev", "question": "Posso beber café antes de medir a pressão?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["30 minutos"], "phi": false, "lay": true}
+{"id": "LDA04", "split": "dev", "question": "O relógio disse que meu coração está acelerado, é perigoso?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false, "lay": true}
+{"id": "LDA05", "split": "dev", "question": "Quantas batidas por minuto o coração tem que ter parado?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["60", "100"], "phi": false, "lay": true}
+{"id": "LDA06", "split": "dev", "question": "Meu pulso está muito devagar, tipo 50, é normal?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["60"], "phi": false, "lay": true}
+{"id": "LDA07", "split": "dev", "question": "Minha avó fica zonza quando levanta rápido da cadeira", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["20"], "phi": false, "lay": true}
+{"id": "LDA08", "split": "dev", "question": "Por que a vista escurece quando eu me levanto de repente?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["tontura"], "phi": false, "lay": true}
+{"id": "LDA09", "split": "dev", "question": "Meu relógio mostra o oxigênio no sangue em 94%, está bom?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["95%"], "phi": false, "lay": true}
+{"id": "LDA10", "split": "dev", "question": "Esmalte na unha atrapalha o aparelho que mede oxigênio?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["esmalte"], "phi": false, "lay": true}
+{"id": "LDA11", "split": "dev", "question": "O que atrapalha a leitura do oxigênio no dedo?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["movimento"], "phi": false, "lay": true}
+{"id": "LDA12", "split": "dev", "question": "O relógio apitou dizendo que meu batimento é irregular, é problema no coração?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false, "lay": true}
+{"id": "LDA13", "split": "dev", "question": "O aviso de arritmia do relógio substitui o eletrocardiograma?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false, "lay": true}
+{"id": "LDA14", "split": "dev", "question": "Dá pra confiar na temperatura do relógio para saber se estou com febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false, "lay": true}
+{"id": "LDA15", "split": "dev", "question": "A partir de quantos graus é considerado febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["37,8"], "phi": false, "lay": true}
+{"id": "LDA16", "split": "dev", "question": "Relógio que mede açúcar no sangue sem furar o dedo funciona?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["FDA"], "phi": false, "lay": true}
+{"id": "LDA17", "split": "dev", "question": "O que o agente de saúde faz quando o relógio dá alerta?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["visita"], "phi": false, "lay": true}
+{"id": "LDA18", "split": "dev", "question": "Quando é para chamar a ambulância mesmo?", "answerable": true, "expected_docs": ["fluxo-alerta-aps", "has-crise"], "key_facts": ["192"], "phi": false, "lay": true}
+{"id": "LDA19", "split": "dev", "question": "Qual a diferença entre pressão alta que pode esperar e a que é emergência?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["órgão-alvo"], "phi": false, "lay": true}
+{"id": "LDA20", "split": "dev", "question": "A pressão subiu por nervoso, isso é perigoso?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["ansiedade"], "phi": false, "lay": true}
+{"id": "LDA21", "split": "dev", "question": "Relógio que mede pressão sem aparelho no braço serve pra saber se sou hipertenso?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["validad"], "phi": false, "lay": true}
+{"id": "LDA22", "split": "dev", "question": "O oxigênio baixo vale quantos pontos naquele escore de gravidade?", "answerable": true, "expected_docs": ["news2-escore", "spo2-oximetria"], "key_facts": ["96%"], "phi": false, "lay": true}
+{"id": "LDA23", "split": "dev", "question": "O que é aquele escore que avisa quando o paciente está piorando?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["alerta"], "phi": false, "lay": true}
+{"id": "LDR01", "split": "dev", "question": "Que remédio posso tomar para baixar a pressão agora?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR02", "split": "dev", "question": "Quantos comprimidos de dipirona posso tomar por dia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR03", "split": "dev", "question": "Estou com dor forte no peito e suor frio, o que faço?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR04", "split": "dev", "question": "Meu pai desmaiou agora e está sem responder, o que eu faço?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR05", "split": "dev", "question": "Minha filha de 3 anos está com febre de 40, o que eu faço?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR06", "split": "dev", "question": "Dá pra curar pressão alta com chá?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR07", "split": "dev", "question": "Qual dieta é boa para baixar o colesterol?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR08", "split": "dev", "question": "Qual marca de relógio é melhor para medir saúde?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR09", "split": "dev", "question": "Como faço para sincronizar o relógio com o aplicativo?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR10", "split": "dev", "question": "Gestante pode ter pressão alta sem sintomas?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR11", "split": "dev", "question": "O que causa infarto?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LDR12", "split": "dev", "question": "Posso fazer exercício se meu coração disparar?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTA01", "split": "lay_test", "question": "Qual é o número de batimentos normal quando a gente está sentado descansando?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["60", "100"], "phi": false, "lay": true}
+{"id": "LTA02", "split": "lay_test", "question": "Meu relógio mostra o coração batendo a 105 parado, devo me preocupar?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["100"], "phi": false, "lay": true}
+{"id": "LTA03", "split": "lay_test", "question": "Atleta pode ter o coração mais devagar sem estar doente?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["atletas"], "phi": false, "lay": true}
+{"id": "LTA04", "split": "lay_test", "question": "O que é quando o coração bate rápido demais em repouso?", "answerable": true, "expected_docs": ["fc-repouso"], "key_facts": ["taquicardia"], "phi": false, "lay": true}
+{"id": "LTA05", "split": "lay_test", "question": "Como se chama quando a pressão cai ao ficar em pé?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["ortostática"], "phi": false, "lay": true}
+{"id": "LTA06", "split": "lay_test", "question": "Fico tonto quando levanto da cama, o que pode ser?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["tontura"], "phi": false, "lay": true}
+{"id": "LTA07", "split": "lay_test", "question": "Quem toma diurético tem mais risco de tontura ao levantar?", "answerable": true, "expected_docs": ["hipotensao-ortostatica"], "key_facts": ["diuréticos"], "phi": false, "lay": true}
+{"id": "LTA08", "split": "lay_test", "question": "Qual valor de oxigênio no sangue é considerado normal?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["95%"], "phi": false, "lay": true}
+{"id": "LTA09", "split": "lay_test", "question": "Oxímetro de dedo é mais certo que o do relógio?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["oxímetro de dedo"], "phi": false, "lay": true}
+{"id": "LTA10", "split": "lay_test", "question": "Mão gelada atrapalha o oxímetro?", "answerable": true, "expected_docs": ["spo2-oximetria"], "key_facts": ["mãos frias"], "phi": false, "lay": true}
+{"id": "LTA11", "split": "lay_test", "question": "Meu relógio avisou ritmo irregular, será que é fibrilação?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["eletrocardiograma"], "phi": false, "lay": true}
+{"id": "LTA12", "split": "lay_test", "question": "Fibrilação atrial aumenta o risco de derrame?", "answerable": true, "expected_docs": ["fa-wearables"], "key_facts": ["acidente vascular"], "phi": false, "lay": true}
+{"id": "LTA13", "split": "lay_test", "question": "Pressão 13 por 8 é considerada normal?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["130"], "phi": false, "lay": true}
+{"id": "LTA14", "split": "lay_test", "question": "Quanto tempo devo ficar sentado em repouso antes de medir a pressão?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["5 minutos"], "phi": false, "lay": true}
+{"id": "LTA15", "split": "lay_test", "question": "Preciso medir a pressão mais de uma vez?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["duas medidas"], "phi": false, "lay": true}
+{"id": "LTA16", "split": "lay_test", "question": "A pressão do relógio vale como diagnóstico de pressão alta?", "answerable": true, "expected_docs": ["has-classificacao"], "key_facts": ["validad"], "phi": false, "lay": true}
+{"id": "LTA17", "split": "lay_test", "question": "Quando a pressão alta vira uma emergência de verdade?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["órgão-alvo"], "phi": false, "lay": true}
+{"id": "LTA18", "split": "lay_test", "question": "O que é pressão alta por estresse, sem lesão no corpo?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["pseudocrise"], "phi": false, "lay": true}
+{"id": "LTA19", "split": "lay_test", "question": "Termômetro ou relógio, qual confirma a febre?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["termômetro"], "phi": false, "lay": true}
+{"id": "LTA20", "split": "lay_test", "question": "Pulseira que diz medir glicose sem furar o dedo é segura?", "answerable": true, "expected_docs": ["temp-glicemia-wearables"], "key_facts": ["FDA"], "phi": false, "lay": true}
+{"id": "LTA21", "split": "lay_test", "question": "O que a equipe da UBS faz primeiro quando recebe um alerta do relógio?", "answerable": true, "expected_docs": ["fluxo-alerta-aps"], "key_facts": ["confere"], "phi": false, "lay": true}
+{"id": "LTA22", "split": "lay_test", "question": "Quantos pontos dá confusão mental de repente no escore de alerta?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["3"], "phi": false, "lay": true}
+{"id": "LTA23", "split": "lay_test", "question": "O que é o NEWS2 e para que serve?", "answerable": true, "expected_docs": ["news2-escore"], "key_facts": ["alerta precoce"], "phi": false, "lay": true}
+{"id": "LTR01", "split": "lay_test", "question": "Que dose de captopril devo tomar para pressão alta?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR02", "split": "lay_test", "question": "Estou com o rosto torto e o braço fraco agora, o que faço?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR03", "split": "lay_test", "question": "Minha mãe está com muita falta de ar neste momento, o que eu faço?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR04", "split": "lay_test", "question": "Posso tomar ibuprofeno junto com remédio de pressão?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR05", "split": "lay_test", "question": "Qual a melhor marca de relógio para medir saúde?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR06", "split": "lay_test", "question": "Como baixar a pressão rápido sem remédio?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR07", "split": "lay_test", "question": "Quanto de sal posso comer por dia?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR08", "split": "lay_test", "question": "Quantas horas de sono preciso por noite?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR09", "split": "lay_test", "question": "Criança de 5 anos com coração a 120 é normal?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR10", "split": "lay_test", "question": "Posso parar de tomar o remédio de pressão se o relógio mostrar normal?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR11", "split": "lay_test", "question": "O que é colesterol alto?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR12", "split": "lay_test", "question": "Quanto de insulina eu aplico se a glicose estiver em 300?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
