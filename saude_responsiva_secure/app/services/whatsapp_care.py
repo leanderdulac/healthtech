@@ -1317,7 +1317,7 @@ def dispatch_key(schedule_id: str, occurrence: datetime, consent_id: str) -> str
     return "wa1." + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _expire(conn, now: datetime, grace: timedelta) -> None:
+def _expire(conn, now: datetime, grace: timedelta, patient_filter=None) -> None:
     for row in _rows(
         conn.execute(
             text(
@@ -1326,6 +1326,8 @@ def _expire(conn, now: datetime, grace: timedelta) -> None:
             )
         )
     ):
+        if patient_filter is not None and not patient_filter(_pid(row)):
+            continue
         if row["status"] == "CLAIMED":
             lease = parse_ts(row["lease_until"])
             if lease and lease < now:
@@ -1412,11 +1414,20 @@ def _in_window(sched: Dict[str, Any], occ: datetime, start: time, end: time) -> 
     return start <= local <= end
 
 
-def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta) -> None:
+def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta, patient_filter=None) -> None:
     settings = _settings()
     w_start, w_end = _window(settings)
-    scheds = _rows(conn.execute(text("SELECT * FROM wa_care_schedules WHERE status='ACTIVE'")))
+    query = "SELECT * FROM wa_care_schedules WHERE status='ACTIVE'"
+    if patient_filter is not None:
+        query = (
+            "SELECT s.*, p.patient_id_enc FROM wa_care_schedules s "
+            "JOIN wa_care_plans p ON p.care_plan_id=s.care_plan_id AND p.patient_ref=s.patient_ref "
+            "WHERE s.status='ACTIVE'"
+        )
+    scheds = _rows(conn.execute(text(query)))
     for sched in scheds:
+        if patient_filter is not None and not patient_filter(_pid(sched)):
+            continue
         # Janela revalidada aqui também (configuração pode ter mudado depois da agenda).
         occs = [o for o in _occurrences(sched, now - grace, now + lookahead) if _in_window(sched, o, w_start, w_end)]
         if not occs:
@@ -1457,6 +1468,7 @@ def collect_due(
     dry_run: bool = False,
     limit: int = 50,
     patient_filter: Optional[Callable[[str], bool]] = None,
+    scope_maintenance: bool = False,
     engine: Optional[Engine] = None,
 ) -> List[Dict[str, Any]]:
     """Gera (idempotente) e devolve os lembretes devidos, revalidando cada um.
@@ -1472,8 +1484,11 @@ def collect_due(
     lease = timedelta(minutes=int(settings.whatsapp_care_plan_claim_lease_minutes))
     items: List[Dict[str, Any]] = []
     with engine.begin() as conn:
-        _expire(conn, now, grace)
-        _materialize(conn, now, grace, lookahead)
+        if scope_maintenance and patient_filter is None:
+            raise ValueError("scoped maintenance requires a patient filter")
+        maintenance_filter = patient_filter if scope_maintenance else None
+        _expire(conn, now, grace, maintenance_filter)
+        _materialize(conn, now, grace, lookahead, maintenance_filter)
         pending = _rows(conn.execute(text("SELECT * FROM wa_care_dispatches WHERE status='PENDING'")))
         priorities: Dict[str, Tuple[int, int]] = {}
         candidates = []

@@ -115,6 +115,12 @@ def run_once(settings: ConnectorSettings, *, core: Optional[CoreClient] = None, 
     def bump(key: str) -> None:
         summary["counts"][key] = summary["counts"].get(key, 0) + 1
 
+    def read_due(*, claim: bool) -> Dict[str, Any]:
+        if settings.patient_allowlist:
+            # Rota própria: Core antigo retorna 404, em vez de ignorar um filtro desconhecido.
+            return core.due_scoped(limit=settings.due_limit, claim=claim, patient_ids=sorted(settings.patient_allowlist))
+        return core.due(limit=settings.due_limit, claim=claim)
+
     try:
         templates = approved_templates(smc)
     except (SmClickUnavailable, SmClickRejected) as exc:
@@ -125,12 +131,15 @@ def run_once(settings: ConnectorSettings, *, core: Optional[CoreClient] = None, 
     if settings.dry_run:
         # Conferência: não reserva, não envia, não grava estado.
         try:
-            body = core.due(limit=settings.due_limit, claim=False)
+            body = read_due(claim=False)
         except CoreGateClosed:
             return {**summary, "stopped": "core_503_gate_closed"}
         except (CoreUnavailable, CoreRejected) as exc:
             return {**summary, "stopped": f"core_error:{exc}"}
         for item in body.get("items") or []:
+            if settings.patient_allowlist and item.get("patient_id") not in settings.patient_allowlist:
+                bump("unexpected_patient_scope")
+                continue
             plan = build_send(item, templates)
             bump("would_send" if plan["template"] else "would_block_template")
         return summary
@@ -147,9 +156,10 @@ def run_once(settings: ConnectorSettings, *, core: Optional[CoreClient] = None, 
     with store.run_lock() as got:
         if not got:
             return {**summary, "stopped": "another_run_in_progress"}
-        summary["outbox"] = drain_outbox(store, core)
+        # Outbox compartilhada não contém IDs de paciente para aplicar o mesmo escopo.
+        summary["outbox"] = {} if settings.patient_allowlist else drain_outbox(store, core)
         try:
-            body = core.due(limit=settings.due_limit, claim=True)
+            body = read_due(claim=True)
         except CoreGateClosed:
             return {**summary, "stopped": "core_503_gate_closed"}
         except (CoreUnavailable, CoreRejected) as exc:
@@ -167,6 +177,9 @@ def run_once(settings: ConnectorSettings, *, core: Optional[CoreClient] = None, 
 
 
 def _process_item(item, *, settings, core, smc, store, templates, now, bump) -> None:
+    if settings.patient_allowlist and item.get("patient_id") not in settings.patient_allowlist:
+        bump("unexpected_patient_scope")
+        return
     did = item.get("dispatch_id") or ""
     key = item.get("idempotency_key") or ""
     recipient = item.get("recipient") or {}
@@ -188,8 +201,6 @@ def _process_item(item, *, settings, core, smc, store, templates, now, bump) -> 
     lease = st.parse_ts(item.get("lease_until"))
     if not lease or lease - LEASE_SAFETY <= now:
         block = "lease_expired_before_send"
-    elif settings.patient_allowlist and item.get("patient_id") not in settings.patient_allowlist:
-        block = "connector_not_allowlisted"
     elif not plan["template"] or (plan["language"] and plan["language"] != TEMPLATE_LANG):
         block = "template_not_approved"
     elif not phone_hash:

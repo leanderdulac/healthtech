@@ -962,3 +962,82 @@ def test_retention_purges_old_operational_data(client, engine, clock):
         phone = conn.execute(text("SELECT recipient_phone_enc FROM wa_care_consents")).scalar()
         evidence = conn.execute(text("SELECT consent_evidence FROM wa_care_consents")).scalar()
     assert phone == "REMOVIDO" and evidence  # prova do consentimento permanece
+
+
+def test_scoped_due_claim_never_materializes_or_expires_unselected_patient(client, engine):
+    setup_discharge_patient(client, P1, welcome=False)
+    setup_discharge_patient(client, P2, phone="+5511900000002", welcome=False)
+    path = "/api/v1/whatsapp-care/due/scoped"
+    result = _ok(client.post(path, headers=SMCLICK, json={"patient_ids": [P1]}))
+    assert result["items"] and {i["patient_id"] for i in result["items"]} == {P1}
+    assert _count(engine, "wa_care_dispatches", "patient_ref=:p", p=care.patient_ref(P2)) == 0
+    other = _ok(client.post(path, headers=SMCLICK, json={"patient_ids": [P2]}))["items"][0]
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE wa_care_dispatches SET lease_until=:lease WHERE dispatch_id=:did"),
+            {"lease": YESTERDAY, "did": other["dispatch_id"]},
+        )
+    _ok(client.post(path, headers=SMCLICK, json={"patient_ids": [P1]}))
+    assert _count(engine, "wa_care_dispatches", "dispatch_id=:did AND status='CLAIMED'",
+                  did=other["dispatch_id"]) == 1
+    assert _count(engine, "wa_care_review_items", "dispatch_id=:did", did=other["dispatch_id"]) == 0
+
+
+def test_scoped_due_rejects_empty_and_out_of_scope_lists(client, env, engine):
+    env.setenv("ALLOWED_PATIENT_IDS", P1)
+    get_settings.cache_clear()
+    path = "/api/v1/whatsapp-care/due/scoped"
+    assert client.post(path, headers=SMCLICK, json={"patient_ids": []}).status_code == 422
+    assert client.post(path, headers=SMCLICK, json={"patient_ids": [P1, P2]}).status_code == 403
+    assert _count(engine, "wa_care_dispatches") == 0
+
+
+def test_medication_trigger_through_core_and_mock_smclick(client, engine, tmp_path):
+    import json
+
+    from app.connectors.smclick_care import executor, store
+    from app.connectors.smclick_care.config import ConnectorSettings
+    from app.connectors.smclick_care.core_client import CoreClient
+    from app.connectors.smclick_care.smclick_api import SmClickApi
+
+    phone1, phone2 = "+5511900000001", "+5511900000002"
+    setup_discharge_patient(client, P1, phone=phone1)
+    setup_discharge_patient(client, P2, phone=phone2)
+    sent = []
+    instance = "00000000-0000-4000-8000-0000000000aa"
+
+    def core_transport(request):
+        reply = client.request(
+            request.method, request.url.raw_path.decode(), content=request.content,
+            headers={"X-API-Key": request.headers["X-API-Key"], "Content-Type": "application/json"},
+        )
+        return httpx.Response(reply.status_code, content=reply.content)
+
+    def smc_transport(request):
+        if request.url.path == f"/instances/{instance}/templates/":
+            return httpx.Response(200, json={"status": True, "data": [
+                {"id": name, "name": name, "category": "UTILITY", "lang": "pt_BR", "status": "APPROVED"}
+                for name in executor.EXPECTED_TEMPLATES
+            ]})
+        assert request.method == "POST" and request.url.path == "/instances/messages"
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": True})
+
+    queue = store.Store.from_url(f"sqlite:///{tmp_path / 'connector-isolated.db'}")
+    queue.apply_schema()
+    settings = ConnectorSettings(
+        enabled=True, dry_run=False, patient_allowlist=frozenset({P1}),
+        database_url="sqlite:///:memory:", core_base_url="https://core.invalid",
+        core_api_key=SMCLICK["X-API-Key"], smclick_api_token="fictitious",
+        smclick_instance_id=instance, webhook_secret="s" * 48,
+    )
+    cc = CoreClient("https://core.invalid", settings.core_api_key, transport=httpx.MockTransport(core_transport))
+    smc = SmClickApi("https://smclick.invalid", "fictitious", instance, transport=httpx.MockTransport(smc_transport))
+    for _ in range(2):
+        result = executor.run_once(settings, core=cc, smc=smc, store=queue, now=FIXED_NOW)
+        assert result.get("stopped") is None
+    assert len(sent) == 1
+    assert sent[0]["content"]["telephone"] == phone1.removeprefix("+")
+    assert sent[0]["content"]["template_id"] == "next2u_medication_dose_patient_v1"
+    assert _count(engine, "wa_care_dispatches", "patient_ref=:p AND message_kind='MEDICATION_DOSE'",
+                  p=care.patient_ref(P2)) == 0
