@@ -28,7 +28,7 @@ import numpy as np
 from .corpus import Chunk, chunk_documents, load_corpus
 from .embeddings import Embedder, build_embedder
 from .faithfulness import check_faithfulness
-from .lay import scope_guard
+from .lay import blood_pressure_values, normalize_bp_notation, scope_guard
 from .retrieval import HybridRetriever, Hit, VectorIndex, concept_groups, deterministic_variants
 from .text import content_terms, fold, split_sentences
 
@@ -52,6 +52,65 @@ _PHI_PATTERNS = {
 
 # Calibração por família de embedder: cosseno (lo, hi) mapeado para [0, 1].
 VECTOR_CALIBRATION = {"hashing": (0.10, 0.50), "st": (0.20, 0.75)}
+
+
+BP_SENTENCE_BONUS = 0.6
+_RANGE_RE = re.compile(
+    r"(abaixo de|menor que|menos de|a partir de|acima de|maior que|igual ou acima de|de)\s*(\d+)(?:\s*(?:a|e|ate)\s*(\d+))?",
+    re.I,
+)
+
+
+def bp_sentence_fit(bp: tuple[int, int], sentence: str) -> float:
+    """Quanto a frase descreve a faixa de pressão perguntada (0, 0,5 ou 1).
+
+    Lê os limites numéricos da frase ("sistólica de 160 a 179", "diastólica a
+    partir de 120", "abaixo de 120") e vê se a sistólica ou a diastólica da
+    pergunta cai neles. Frase sem limite numérico vale 0. Determinístico e só
+    usa números escritos no corpus.
+    """
+    text = fold(sentence)
+    sys_v, dia_v = bp
+    hits = 0
+    for m in _RANGE_RE.finditer(text):
+        kind, lo, hi = m.group(1).lower(), int(m.group(2)), m.group(3)
+        tail = text[m.end() : m.end() + 16]
+        if "mmhg" not in tail.split(".")[0]:
+            continue  # número que não é pressão (ano, minutos...)
+        # qual grandeza? olha as palavras antes do limite, até 60 caracteres
+        before = text[max(0, m.start() - 60) : m.start()]
+        # a grandeza pode vir antes ("sistólica de 160 a 179") ou depois ("120 a 129 mmHg de sistólica")
+        # só o trecho logo depois do limite, antes do próximo limite numérico
+        nxt = _RANGE_RE.search(text, m.end())
+        seg = text[m.end() : nxt.start()] if nxt else text[m.end() :]
+        seg = seg.split(".")[0]
+        if ("sistolic" in seg or "diastolic" in seg) and before.rfind("sistolic") < 0 and before.rfind("diastolic") < 0:
+            is_dia = "diastolic" in seg and ("sistolic" not in seg or seg.find("diastolic") < seg.find("sistolic"))
+        else:
+            is_dia = before.rfind("diastolic") > before.rfind("sistolic")
+        value = dia_v if is_dia else sys_v
+        after = text[m.end() : m.end() + 14]
+        if hi is not None:
+            ok = lo <= value <= int(hi)
+        elif re.match(r"\s*(mmhg\s*)?ou menos\b", after):
+            ok = value <= lo
+        elif re.match(r"\s*(mmhg\s*)?ou mais\b", after):
+            ok = value >= lo
+        elif kind in ("abaixo de", "menor que", "menos de"):
+            ok = value < lo
+        elif kind in ("a partir de", "acima de", "maior que", "igual ou acima de"):
+            ok = value >= lo
+        else:
+            ok = value == lo
+        if ok and "pontua" in text:
+            ok = False  # faixas de pontuação do escore (NEWS2) não classificam a pressão
+        if ok:
+            # "a partir de 120" para diastólica de crise: conta; limites de queda
+            # ("queda ... de pelo menos 20") não são faixa de pressão
+            if "queda" in before or "pelo menos" in text[max(0, m.start() - 12) : m.start()]:
+                continue
+            hits += 1
+    return min(1.0, 0.5 * hits)
 
 
 @dataclass
@@ -231,10 +290,12 @@ class ClinicalRAG:
         return cache[chunk.chunk_id]
 
     def _extractive(self, question: str, hits: list[Hit]) -> tuple[str, list[dict]]:
-        idf = self.retriever.bm25.idf
-        max_idf = max(idf.values()) if idf else 1.0
         groups = concept_groups(question)
-        qvec = self.retriever.embedder.encode([question])[0]
+        bp = blood_pressure_values(question)
+        qtext = question
+        if bp:
+            qtext = normalize_bp_notation(question) or question
+        qvec = self.retriever.embedder.encode([qtext])[0]
         top_fused = hits[0].fused if hits else 0.0
         candidates = []
         for ci, h in enumerate(hits[: self.config.context_k], start=1):
@@ -248,7 +309,15 @@ class ClinicalRAG:
                 ctx = set(content_terms(s)) | head
                 gcov = self._group_cov(groups, ctx)
                 score = 0.7 * gcov + 0.3 * float(svecs[si] @ qvec) + (0.1 if ci == 1 else 0.0)
-                candidates.append((score, ci, si, s))
+                fit = bp_sentence_fit(bp, s) if bp else 0.0
+                if bp:
+                    score += BP_SENTENCE_BONUS * fit
+                candidates.append((score, ci, si, s, fit))
+        # pergunta com valor de pressão: se alguma frase candidata descreve a faixa
+        # desse valor, só essas frases podem compor a resposta
+        if bp and any(c[4] > 0 for c in candidates):
+            candidates = [c for c in candidates if c[4] > 0]
+        candidates = [c[:4] for c in candidates]
         candidates.sort(key=lambda x: -x[0])
         chosen, per_chunk = [], {}
         for score, ci, si, s in candidates:

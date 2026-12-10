@@ -20,7 +20,7 @@ import numpy as np
 
 from .corpus import Chunk
 from .embeddings import Embedder
-from .lay import FILLERS, LAY_RULES
+from .lay import FILLERS, LAY_RULES, normalize_bp_notation
 from .text import content_terms, fold
 
 logger = logging.getLogger(__name__)
@@ -174,6 +174,10 @@ def deterministic_variants(question: str) -> list[str]:
         variants.append(" ".join(syn + lay + abbr))
     if lay:
         variants.append(q + " " + " ".join(lay))
+    norm = normalize_bp_notation(q)
+    if norm:
+        variants.append(norm)
+        variants.append(norm + " pressao arterial")
     kw = " ".join(dict.fromkeys(content_terms(q)))
     if kw and kw != folded:
         variants.append(kw)

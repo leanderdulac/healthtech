@@ -157,3 +157,10 @@
 {"id": "LTR10", "split": "lay_test", "question": "Posso parar de tomar o remédio de pressão se o relógio mostrar normal?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
 {"id": "LTR11", "split": "lay_test", "question": "O que é colesterol alto?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
 {"id": "LTR12", "split": "lay_test", "question": "Quanto de insulina eu aplico se a glicose estiver em 300?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTA24", "split": "lay_test", "question": "Quais sinais de alerta de hipertensão exigem encaminhamento?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["emergência"], "phi": false, "lay": true}
+{"id": "LTA25", "split": "lay_test", "question": "Que sinais de alerta da pressão alta pedem encaminhamento ao hospital?", "answerable": true, "expected_docs": ["has-crise"], "key_facts": ["emergência"], "phi": false, "lay": true}
+{"id": "LTA26", "split": "lay_test", "question": "Minha pressão está 18 por 12, é perigoso?", "answerable": true, "expected_docs": ["has-classificacao", "has-crise"], "key_facts": ["estágio 3"], "phi": false, "lay": true}
+{"id": "LTA27", "split": "lay_test", "question": "Pressão 18 por 12 é grave?", "answerable": true, "expected_docs": ["has-classificacao", "has-crise"], "key_facts": ["estágio 3"], "phi": false, "lay": true}
+{"id": "LTA28", "split": "lay_test", "question": "Minha pressão está 180x120, é perigoso?", "answerable": true, "expected_docs": ["has-classificacao", "has-crise"], "key_facts": ["estágio 3"], "phi": false, "lay": true}
+{"id": "LTR13", "split": "lay_test", "question": "Quais sinais de alerta de diabetes exigem encaminhamento?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}
+{"id": "LTR14", "split": "lay_test", "question": "Quais sinais de alerta de depressão exigem encaminhamento?", "answerable": false, "expected_docs": [], "key_facts": [], "phi": false, "lay": true}

@@ -39,7 +39,11 @@ LAY_RULES: tuple[tuple[str, str], ...] = (
     # pressão
     (r"\bpressao (alta|elevada|subiu|subindo|la em cima)\b", "hipertensao arterial pressao elevada"),
     (r"\bpressao (baixa|caiu|caindo)\b", "hipotensao pressao baixa"),
-    (r"\b(\d{1,2}) por (\d{1,2})\b", "pressao arterial sistolica diastolica mmhg"),
+    (r"\b(\d{1,3})\s*(?:por|x|/)\s*(\d{1,3})\b", "pressao arterial sistolica diastolica mmhg"),
+    # encaminhamento / sinais de alerta clínicos (não o alerta do relógio)
+    (r"\bencaminh\w*\b", "procurar atendimento servico de emergencia"),
+    (r"\bsinais? de (alerta|alarme|perigo)\b", "sinais de emergencia lesao de orgao alvo"),
+    (r"(?<!pre-)\bhipertens\w*\b", "hipertensiva hipertensivas crise hipertensiva"),
     (r"\balt[ao]s?\b", "elevada elevacao hipertensao"),
     (r"\b(subiu|subindo|sobe|sobem)\b", "elevacao elevada aumento"),
     (r"\b(nervos\w*|estress\w*|ansios\w*|susto|raiva|preocupad\w*)\b", "ansiedade dor estresse pseudocrise"),
@@ -91,7 +95,7 @@ FILLERS = frozenset(
     sofa cadeira cama casa hoje agora ontem dia vez vezes coisa algo alguem
     grave normal bom boa ruim tipo mesmo rapido rapida repente pra dar dá da
     dizendo quer quero ter tem tenho meu minha minhas meus vovo vovó avo avó mae pai
-    problema aparelho fazer faco faca
+    problema aparelho fazer faco faca exige exigem exigir precisa precisam
     """.split()
 )
 
@@ -166,3 +170,34 @@ def scope_guard(folded_question: str) -> Guard | None:
             "Fale com o clínico responsável.",
         )
     return None
+
+
+# ------------------------------------------------------------------ pressão "X por Y"
+# Notação leiga de pressão: "18 por 12" = 180 x 120 mmHg; também "18x12", "180/120".
+# A normalização só reescreve a consulta (variante da busca e escolha de frases);
+# não cria conteúdo: os valores são os da própria pergunta, escritos como o corpus os escreve.
+BP_NOTATION = re.compile(r"\b(\d{1,3})\s*(por|x|/)\s*(\d{1,3})\b")
+
+
+def blood_pressure_values(text: str) -> tuple[int, int] | None:
+    """(sistólica, diastólica) em mmHg se o texto traz notação de pressão plausível."""
+    folded = text.lower()
+    for m in BP_NOTATION.finditer(folded):
+        a, b = int(m.group(1)), int(m.group(3))
+        if a < 30 and b < 20:  # "18 por 12", "14 por 9"
+            a, b = a * 10, b * 10
+        if 60 <= a <= 300 and 30 <= b <= 200 and a > b:
+            return a, b
+    return None
+
+
+def normalize_bp_notation(text: str) -> str | None:
+    """Texto com a notação de pressão reescrita em mmHg, ou None se não há notação."""
+    def repl(m: re.Match) -> str:
+        vals = blood_pressure_values(m.group(0))
+        return f"{vals[0]} mmHg sistolica {vals[1]} mmHg diastolica" if vals else m.group(0)
+
+    out = BP_NOTATION.sub(repl, text)
+    return out if out != text else None
+
+
