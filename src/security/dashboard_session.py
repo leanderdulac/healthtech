@@ -15,6 +15,9 @@ nonce). A sessão guarda só sub (hash), e-mail, papel e expiração, assinada c
 HMAC-SHA256 (`DASHBOARD_SESSION_SECRET`). Nenhuma chave de API vai para o
 navegador: as rotas aceitam a sessão no lugar do header X-API-Key.
 
+Papéis vêm só de DASHBOARD_ADMIN_EMAILS / DASHBOARD_READ_EMAILS, salvo
+DASHBOARD_TRUST_ROLE_CLAIMS=true. Fora da lista → 403, mesmo autenticado.
+
 Papéis → escopos (nunca inclui `wearables:write`: ingestão é só do aparelho):
   - admin   → wearables:read + admin
   - leitura → wearables:read
@@ -103,6 +106,7 @@ class DashboardAuthConfig:
     read_emails: FrozenSet[str]
     session_ttl: int
     require_email_verified: bool
+    trust_role_claims: bool = False
 
     @property
     def issuer(self) -> str:
@@ -143,6 +147,10 @@ def load_config() -> Tuple[Optional[DashboardAuthConfig], Tuple[str, ...]]:
         session_ttl=_int_env("DASHBOARD_SESSION_TTL_SECONDS", DEFAULT_SESSION_TTL),
         require_email_verified=_env("DASHBOARD_REQUIRE_EMAIL_VERIFIED", "true").lower()
         not in {"0", "false", "no"},
+        # Padrão: só as listas de e-mail do ambiente dão papel. Claims do Auth0
+        # só contam se alguém ligar isto explicitamente.
+        trust_role_claims=_env("DASHBOARD_TRUST_ROLE_CLAIMS", "false").lower()
+        in {"1", "true", "yes"},
     )
     missing = []
     if not cfg.domain:
@@ -280,7 +288,7 @@ def resolve_role(claims: Mapping[str, Any], cfg: DashboardAuthConfig) -> Optiona
     if cfg.require_email_verified and claims.get("email_verified") is not True:
         return None
     names = set()
-    for key in (cfg.roles_claim, "permissions"):
+    for key in ((cfg.roles_claim, "permissions") if cfg.trust_role_claims else ()):
         raw = claims.get(key)
         if isinstance(raw, str):
             raw = [raw]

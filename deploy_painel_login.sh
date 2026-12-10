@@ -20,8 +20,8 @@ REGION="us-central1"
 SERVICE="healthtech-responsive"
 BASE="https://healthtech-responsive-5794833455.us-central1.run.app"
 AUTH0_DOMAIN="dev-p77rvfq2qzt4y8qr.us.auth0.com"
-ADMIN_EMAILS="leandro.mello@iainstituto.org.br"
-READ_EMAILS="leandro.mello+enfermeira@iainstituto.org.br,leandro.mello+salaops@iainstituto.org.br"
+ADMIN_EMAILS="leandro.mello@iainstituto.org.br,leanderdulac@gmail.com,rafaeldepaulafigo@gmail.com"
+READ_EMAILS=""   # decisão 09/12: ninguém só-leitura
 PR_COMMIT_MSG="feat(painel): login de usuário via Auth0"
 TAG="painel-login"
 SA="5794833455-compute@developer.gserviceaccount.com"
@@ -68,7 +68,7 @@ deploy() {
   gcloud run deploy "$SERVICE" "${R[@]}" "${G[@]}" --quiet \
     --source "$src" \
     --no-traffic --tag "$TAG" \
-    --update-env-vars "^|^DASHBOARD_AUTH_MODE=optional|DASHBOARD_BASE_URL=$BASE|DASHBOARD_AUTH0_DOMAIN=$AUTH0_DOMAIN|DASHBOARD_ADMIN_EMAILS=$ADMIN_EMAILS|DASHBOARD_READ_EMAILS=$READ_EMAILS" \
+    --update-env-vars "^|^DASHBOARD_AUTH_MODE=optional|DASHBOARD_BASE_URL=$BASE|DASHBOARD_AUTH0_DOMAIN=$AUTH0_DOMAIN|DASHBOARD_ADMIN_EMAILS=$ADMIN_EMAILS|DASHBOARD_READ_EMAILS=$READ_EMAILS|DASHBOARD_TRUST_ROLE_CLAIMS=false" \
     --update-secrets "DASHBOARD_AUTH0_CLIENT_ID=next2u-painel-auth0-client-id:latest,DASHBOARD_AUTH0_CLIENT_SECRET=next2u-painel-auth0-client-secret:latest,DASHBOARD_SESSION_SECRET=next2u-painel-session-secret:latest"
   git -C "$REPO_DIR" worktree remove --force "$src"
   smoke

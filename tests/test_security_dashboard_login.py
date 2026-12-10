@@ -59,7 +59,7 @@ def _claims(nonce: str, **extra) -> dict:
         "iss": f"https://{DOMAIN}/",
         "aud": CLIENT_ID,
         "sub": "auth0|abc123",
-        "email": "leandro.mello+salaops@iainstituto.org.br",
+        "email": "leitura.teste@example.org",
         "email_verified": True,
         "iat": now,
         "exp": now + 600,
@@ -77,11 +77,12 @@ def login_env(monkeypatch):
     monkeypatch.setenv("DASHBOARD_AUTH0_CLIENT_SECRET", "segredo-de-teste-nao-usar")
     monkeypatch.setenv("DASHBOARD_SESSION_SECRET", "s" * 48)
     monkeypatch.setenv("DASHBOARD_BASE_URL", BASE)
-    monkeypatch.setenv("DASHBOARD_ADMIN_EMAILS", "leandro.mello@iainstituto.org.br")
     monkeypatch.setenv(
-        "DASHBOARD_READ_EMAILS",
-        "leandro.mello+salaops@iainstituto.org.br,leandro.mello+enfermeira@iainstituto.org.br",
+        "DASHBOARD_ADMIN_EMAILS",
+        "leandro.mello@iainstituto.org.br,leanderdulac@gmail.com,rafaeldepaulafigo@gmail.com",
     )
+    monkeypatch.setenv("DASHBOARD_READ_EMAILS", "leitura.teste@example.org")
+    monkeypatch.delenv("DASHBOARD_TRUST_ROLE_CLAIMS", raising=False)
     monkeypatch.setattr(ds, "_fetch_jwks", lambda cfg, force=False: _jwks())
     clear_all()
     clear_memory()
@@ -147,12 +148,24 @@ def test_return_to_is_internal_only(value, expected):
     assert ds.safe_return_to(value) == expected
 
 
-def test_resolve_role(login_env):
+def test_resolve_role(login_env, monkeypatch):
     cfg = _cfg()
     v = {"email_verified": True}
     assert ds.resolve_role({**v, "email": "Leandro.Mello@iainstituto.org.br"}, cfg) == "admin"
-    assert ds.resolve_role({**v, "email": "leandro.mello+salaops@iainstituto.org.br"}, cfg) == "leitura"
-    assert ds.resolve_role({**v, "email": "leandro.mello+semacesso@iainstituto.org.br"}, cfg) is None
+    assert ds.resolve_role({**v, "email": "leanderdulac@gmail.com"}, cfg) == "admin"
+    assert ds.resolve_role({**v, "email": "rafaeldepaulafigo@gmail.com"}, cfg) == "admin"
+    assert ds.resolve_role({**v, "email": "leitura.teste@example.org"}, cfg) == "leitura"
+    for fora in (
+        "leandro.mello+salaops@iainstituto.org.br",
+        "leandro.mello+enfermeira@iainstituto.org.br",
+        "leandro.mello+semacesso@iainstituto.org.br",
+    ):
+        assert ds.resolve_role({**v, "email": fora}, cfg) is None
+    # claims do Auth0 não dão papel por padrão (só a lista de e-mails)
+    assert ds.resolve_role({**v, "email": "x@y.z", ds.DEFAULT_ROLES_CLAIM: ["painel:admin"]}, cfg) is None
+    assert ds.resolve_role({**v, "email": "x@y.z", "permissions": ["painel:leitura"]}, cfg) is None
+    monkeypatch.setenv("DASHBOARD_TRUST_ROLE_CLAIMS", "true")
+    cfg = _cfg()
     assert ds.resolve_role({**v, "email": "x@y.z", ds.DEFAULT_ROLES_CLAIM: ["painel:admin"]}, cfg) == "admin"
     assert ds.resolve_role({**v, "email": "x@y.z", "permissions": ["painel:leitura"]}, cfg) == "leitura"
     # e-mail não verificado nunca ganha papel
@@ -223,6 +236,24 @@ def test_required_mode_gates_dashboard_and_fleet(login_env):
     # scripts com chave de leitura no header continuam
     assert client.get("/api/v1/ops/fleet-summary", headers={"X-API-Key": READ_KEY}).status_code == 200
     assert client.get("/api/health").status_code == 200
+    assert client.get("/openapi.json").status_code == 401
+    assert client.get("/openapi.json", headers={"X-API-Key": READ_KEY}).status_code == 200
+
+
+def test_legacy_api_server_refuses_production(monkeypatch):
+    import importlib
+    import sys
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("ALLOW_LEGACY_API_SERVER", raising=False)
+    saved = sys.modules.pop("src.api_server", None)
+    try:
+        with pytest.raises(RuntimeError):
+            importlib.import_module("src.api_server")
+    finally:
+        sys.modules.pop("src.api_server", None)
+        if saved is not None:
+            sys.modules["src.api_server"] = saved
 
 
 def test_required_mode_without_config_returns_503(monkeypatch):
@@ -283,10 +314,13 @@ def test_admin_session_and_csrf_origin_check(login_env, monkeypatch):
 
 def test_user_without_role_is_denied(login_env, monkeypatch):
     client = TestClient(app)
-    cb, _q, _s = _login(client, monkeypatch, email="leandro.mello+semacesso@iainstituto.org.br")
-    assert cb.status_code == 303
-    assert cb.headers["location"] == f"{ds.LOGIN_PAGE}?erro=sem_acesso"
-    assert client.get("/api/v1/ops/auth/me").json()["authenticated"] is False
+    for fora in ("leandro.mello+semacesso@iainstituto.org.br", "leandro.mello+salaops@iainstituto.org.br"):
+        cb, _q, _s = _login(client, monkeypatch, email=fora)
+        assert cb.status_code == 403
+        assert "acesso negado" in cb.text
+        assert client.get("/api/v1/ops/auth/me").json()["authenticated"] is False
+        assert client.get("/dashboard/index.html", follow_redirects=False).status_code == 303
+        assert client.get("/api/v1/ops/fleet-summary").status_code == 401
 
 
 def test_callback_rejects_wrong_state_and_bad_token(login_env, monkeypatch):

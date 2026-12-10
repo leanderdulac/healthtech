@@ -105,12 +105,19 @@ from src.security import dashboard_session as dashboard_session
 async def dashboard_login_gate(request: Request, call_next):
     """Em modo `required`, /dashboard/* sem sessão vai para a tela de login."""
     path = request.url.path
-    if (
-        dashboard_session.auth_mode() == "required"
-        and dashboard_session.dashboard_path_requires_login(path)
-        and dashboard_session.principal_from_connection(request) is None
-    ):
-        return RedirectResponse(url=dashboard_session.LOGIN_PAGE, status_code=303)
+    if dashboard_session.auth_mode() == "required":
+        if (
+            dashboard_session.dashboard_path_requires_login(path)
+            and dashboard_session.principal_from_connection(request) is None
+        ):
+            return RedirectResponse(url=dashboard_session.LOGIN_PAGE, status_code=303)
+        # Esquema da API (lista rotas de ops/ML) só para quem entrou ou tem chave
+        if (
+            path == "/openapi.json"
+            and dashboard_session.principal_from_connection(request) is None
+            and not verify_api_key(request.headers.get("x-api-key"))
+        ):
+            return JSONResponse(status_code=401, content={"detail": "Entre no painel para ver o esquema da API."})
     return await call_next(request)
 
 

@@ -12,13 +12,22 @@ import logging
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from src.security import dashboard_session as ds
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/ops/auth", tags=["ops-dashboard-auth"])
+
+_FORBIDDEN_HTML = (
+    "<!DOCTYPE html><html lang=\"pt-br\"><head><meta charset=\"UTF-8\">"
+    "<title>Acesso negado</title></head><body>"
+    "<h1>403 — acesso negado</h1>"
+    "<p>Sua conta entrou, mas não está na lista de acesso deste painel.</p>"
+    "<p><a href=\"/dashboard/login.html?erro=sem_acesso\">Voltar</a></p>"
+    "</body></html>"
+)
 
 
 def _config_or_404() -> ds.DashboardAuthConfig:
@@ -87,7 +96,10 @@ def callback(
     role = ds.resolve_role(claims, cfg)
     if role is None:
         logger.warning("Login do painel sem papel (sub hash=%s)", hashlib.sha256(str(claims.get("sub")).encode()).hexdigest()[:12])
-        return _to_login(cfg, "sem_acesso")
+        resp = HTMLResponse(_FORBIDDEN_HTML, status_code=403)
+        resp.delete_cookie(ds.TX_COOKIE, path="/api/v1/ops/auth", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+        resp.delete_cookie(cfg.session_cookie, path="/", secure=cfg.secure_cookies, httponly=True, samesite="lax")
+        return _no_store(resp)
 
     resp = RedirectResponse(url=ds.safe_return_to(str(tx.get("return_to") or "")), status_code=303)
     resp.delete_cookie(ds.TX_COOKIE, path="/api/v1/ops/auth", secure=cfg.secure_cookies, httponly=True, samesite="lax")

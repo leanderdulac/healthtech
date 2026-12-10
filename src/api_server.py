@@ -33,6 +33,13 @@ from src.security.auth import (
     require_scope,
 )
 from src.security.audit_logger import AuditLoggingMiddleware
+
+# Servidor legado: WebSocket e rotas sem autenticação. Não pode subir em produção
+# (o Cloud Run usa app.main → src.api_monolith_runtime).
+if is_production() and os.getenv("ALLOW_LEGACY_API_SERVER", "").lower() not in {"1", "true", "yes"}:
+    raise RuntimeError(
+        "src.api_server é legado e não tem autenticação; use app.main (APP_MODE=full)."
+    )
 from src.security.rate_limiter import RateLimitingMiddleware
 from src.security.security_headers import SecurityHeadersMiddleware
 

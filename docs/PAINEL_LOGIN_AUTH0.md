@@ -124,20 +124,24 @@ Auth0 é por **conexão** (afeta também o next2u-web); o script mostra o estado
 Para barrar signup só no painel, uma Action `pre-user-registration` que negue
 quando `event.client.client_id` for o do painel.
 
-### 3. Cloud Run `healthtech-responsive` (decidido em 30/11/2026)
+### 3. Cloud Run `healthtech-responsive` (decidido em 09/12/2026)
+
+Acesso **só** para estes três, todos admin. Qualquer outro e-mail, mesmo
+autenticado no Auth0, recebe 403 no callback e não ganha sessão.
 
 ```
-DASHBOARD_AUTH_MODE=optional            # required depois que as 3 contas funcionarem
+DASHBOARD_AUTH_MODE=required
 DASHBOARD_BASE_URL=https://healthtech-responsive-5794833455.us-central1.run.app
 DASHBOARD_AUTH0_DOMAIN=dev-p77rvfq2qzt4y8qr.us.auth0.com
-DASHBOARD_ADMIN_EMAILS=leandro.mello@iainstituto.org.br
-DASHBOARD_READ_EMAILS=leandro.mello+enfermeira@iainstituto.org.br,leandro.mello+salaops@iainstituto.org.br
+DASHBOARD_ADMIN_EMAILS=leandro.mello@iainstituto.org.br,leanderdulac@gmail.com,rafaeldepaulafigo@gmail.com
+DASHBOARD_READ_EMAILS=
+DASHBOARD_TRUST_ROLE_CLAIMS=false      # claims de papel do Auth0 não contam
 DASHBOARD_AUTH0_CLIENT_ID      = secret next2u-painel-auth0-client-id:latest
 DASHBOARD_AUTH0_CLIENT_SECRET  = secret next2u-painel-auth0-client-secret:latest
 DASHBOARD_SESSION_SECRET       = secret next2u-painel-session-secret:latest
 ```
 
-`leandro.mello+semacesso@…` fica fora das listas e é barrado. Domínio próprio
+As contas de teste `+enfermeira`, `+salaops` e `+semacesso` ficam fora e são barradas. Domínio próprio
 (`painel.higianext2u.com.br`) fica para depois: exige novo callback/logout no
 Auth0 e trocar `DASHBOARD_BASE_URL`.
 
