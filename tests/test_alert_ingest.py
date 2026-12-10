@@ -161,7 +161,7 @@ def test_rules_only_does_not_load_classifier(monkeypatch):
     assert alerts["pilot_eligible"] is True
     assert alerts["ingest_source"] == "ble_hband"
     provenance = alerts["provenance"]
-    assert provenance["rules_count"] == 158
+    assert provenance["rules_count"] == 162  # 158 alertas-base + 3 FR (NEWS2) + 1 idade
     assert len(provenance["rules_sha256"]) == 64
     assert provenance["git_sha"]
 

@@ -9,7 +9,8 @@ Trava: escore, doença ou medicamento isolados NÃO criam alerta.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from datetime import date, datetime, timezone
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +255,66 @@ def _build_rule_map() -> Dict[str, Tuple[int, int]]:
     return out
 
 
-RULE_TO_NEXT2U: Dict[str, Tuple[int, int]] = _build_rule_map()
+# Regras de extensão (fora dos 158 alertas-base do documento de 16/08/2026).
+# Não têm variante no catálogo de 971: o motor devolve next2u_id "<base>.x".
+# Bases 201+ ficam fora de 1–158 de propósito, para nunca casar com padrão R2.
+EXTENSION_RULE_MAP: Dict[str, Tuple[int, int]] = {
+    "fr_001": (3, 201),  # FR ≤8 ou ≥25 (NEWS2 = 3) — perfil 3 (respiratório/SpO2)
+    "fr_002": (3, 202),  # FR 21–24 (NEWS2 = 2)
+    "fr_003": (3, 203),  # FR 9–11 (NEWS2 = 1)
+    "id_001": (4, 211),  # febre em ≥65 anos (37,8–38,0 °C) — perfil 4 (temperatura)
+}
+
+
+def _with_extensions(base: Dict[str, Tuple[int, int]]) -> Dict[str, Tuple[int, int]]:
+    out = dict(base)
+    out.update(EXTENSION_RULE_MAP)
+    return out
+
+
+RULE_TO_NEXT2U: Dict[str, Tuple[int, int]] = _with_extensions(_build_rule_map())
+
+
+def _age_from_birth_date(value: Any, today: Optional[date] = None) -> Optional[float]:
+    """Idade em anos completos a partir de 'AAAA-MM-DD'. Inválido → None."""
+    if not isinstance(value, str) or len(value.strip()) < 10:
+        return None
+    try:
+        born = date.fromisoformat(value.strip()[:10])
+    except ValueError:
+        return None
+    ref = today or datetime.now(timezone.utc).date()
+    years = ref.year - born.year - ((ref.month, ref.day) < (born.month, born.day))
+    return float(years)
+
+
+def parse_age_years(
+    ctx: Dict[str, Any], today: Optional[date] = None, *, allow_generic_keys: bool = True
+) -> Optional[float]:
+    """Idade do contexto do paciente. Aceita idade direta ou data de nascimento.
+
+    Fora de 0–120 anos (ou ausente) → None: o motor segue como sem idade.
+    """
+    age: Optional[float] = None
+    keys = ("age_years", "age", "idade") if allow_generic_keys else ("age_years",)
+    for key in keys:
+        raw = ctx.get(key)
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            age = float(raw)
+        except (TypeError, ValueError):
+            age = None
+        if age is not None:
+            break
+    if age is None:
+        for key in ("birth_date", "data_nascimento", "date_of_birth"):
+            age = _age_from_birth_date(ctx.get(key), today=today)
+            if age is not None:
+                break
+    if age is None or age != age or age < 0 or age > 120:
+        return None
+    return age
 
 
 @dataclass
@@ -272,6 +332,8 @@ class PatientContext:
     confirmation_or_persistence: bool = False
     clinical_progression: bool = False
     symptoms: bool = False
+    # Idade (anos). None = sem idade cadastrada → comportamento anterior.
+    age_years: Optional[float] = None
 
     def __post_init__(self) -> None:
         self.diseases = [canonicalize_disease(d) for d in self.diseases]
@@ -337,6 +399,9 @@ class PatientContext:
                 or ctx.get("sintomas")
                 or ctx.get("symptomatic")
             ),
+            # "age"/"idade" só valem dentro de clinical_context/patient_context;
+            # no topo do payload de telemetria só "age_years" ou data de nascimento.
+            age_years=parse_age_years(ctx, allow_generic_keys=ctx is not data),
         )
 
 

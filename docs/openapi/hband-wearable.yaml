@@ -381,6 +381,29 @@ components:
           type: number
           minimum: 0
           maximum: 100
+        respiratory_rate:
+          type: number
+          minimum: 4
+          maximum: 60
+          nullable: true
+          description: >-
+            Frequência respiratória em irpm, quando o relógio/app medir. Opcional.
+            Sem ela nenhuma regra de FR dispara (cortes NEWS2: ≤8 ou ≥25 crítico,
+            21–24 moderado, 9–11 leve).
+        patient_context:
+          type: object
+          nullable: true
+          description: >-
+            Contexto clínico opcional. Para idade, enviar age_years (número) ou
+            birth_date (AAAA-MM-DD). Sem idade, o motor se comporta como antes.
+          properties:
+            age_years:
+              type: number
+              minimum: 0
+              maximum: 120
+            birth_date:
+              type: string
+              format: date
         steps:
           type: integer
           minimum: 0

@@ -73,6 +73,13 @@ class WearableTelemetryRequest(BaseModel):
     sleep_worsen_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
     hr_baseline_rise: Optional[float] = Field(None, ge=-80.0, le=120.0)
     spo2_drop_points: Optional[float] = Field(None, ge=0.0, le=50.0)
+    # Frequência respiratória (irpm). Opcional; sem ela nenhuma regra de FR dispara.
+    respiratory_rate: Optional[float] = Field(
+        None,
+        ge=4.0,
+        le=60.0,
+        description="Frequência respiratória em incursões por minuto (irpm). Opcional.",
+    )
     pas_rise_mmhg: Optional[float] = Field(None, ge=0.0, le=150.0)
     pad_rise_mmhg: Optional[float] = Field(None, ge=0.0, le=100.0)
     pas_drop_mmhg: Optional[float] = Field(None, ge=0.0, le=150.0)

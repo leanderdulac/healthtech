@@ -11,6 +11,7 @@ regra multi-critério não geram alerta verdadeiro).
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -56,6 +57,11 @@ class VitalSnapshot:
     hr_drop_from_baseline: Optional[float] = None
     pas_drop_mmhg: Optional[float] = None
     inactivity_rest_of_active_period: bool = False
+    # Frequência respiratória (irpm). Opcional: sem FR, nenhuma regra de FR dispara.
+    resp_rate: Optional[float] = None
+    # Idade em anos (do contexto do paciente). Opcional: sem idade, o motor
+    # se comporta como antes. Só promove/sensibiliza; nunca rebaixa.
+    age_years: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.at_rest is not None:
@@ -155,6 +161,8 @@ class VitalSnapshot:
             "sleep_hours": self.sleep_hours,
             "steps_drop_days": int(self.steps_drop_days or 0),
             "consecutive_valid": int(self.consecutive_valid or 1),
+            "resp_rate": self.resp_rate,
+            "age_years": self.age_years,
         }
 
 
@@ -287,6 +295,10 @@ class AlertMatrixEngine:
     """Avalia um VitalSnapshot contra toda a matriz de cruzamentos."""
 
     def evaluate(self, vitals: VitalSnapshot, context: Any = None) -> AlertMatrixResult:
+        ctx_age = getattr(context, "age_years", None) if context is not None else None
+        if ctx_age is not None and vitals.age_years is None:
+            # Cópia: não altera o snapshot de quem chamou.
+            vitals = dataclasses.replace(vitals, age_years=ctx_age)
         hits: List[AlertHit] = []
         for rule in ALERT_RULES:
             try:

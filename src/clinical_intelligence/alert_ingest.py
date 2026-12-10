@@ -359,6 +359,20 @@ def vitals_from_ingest_context(
         if body is not None:
             temp = body
 
+    # Frequência respiratória (irpm), opcional. Aceita 4–60; fora disso é
+    # rejeitada e fica ausente (nenhuma regra de FR dispara sem FR).
+    resp_rate = None
+    for source in (hband, raw):
+        for key in ("respiratory_rate", "resp_rate", "respiratory_rate_bpm"):
+            if source.get(key) is not None:
+                resp_rate = _accept(source.get(key), 4, 60, "resp_rate", rejected)
+                break
+        if resp_rate is not None or any(
+            source.get(k) is not None
+            for k in ("respiratory_rate", "resp_rate", "respiratory_rate_bpm")
+        ):
+            break
+
     steps_drop = _num(hband.get("steps_drop_pct")) or _num(raw.get("steps_drop_pct"))
     sleep_worsen = _num(hband.get("sleep_worsen_pct")) or _num(raw.get("sleep_worsen_pct"))
     hr_rise = _num(hband.get("hr_baseline_rise")) or _num(raw.get("hr_baseline_rise"))
@@ -456,6 +470,7 @@ def vitals_from_ingest_context(
         steps_drop_days=steps_days,
         steps_interrupted=interrupted,
         no_steps_rest_of_active=no_steps_active,
+        resp_rate=resp_rate,
     )
     return vitals, meta
 

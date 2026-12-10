@@ -184,4 +184,36 @@ def apply_next2u(
             (getattr(result, "explanation", "") or "")
             + f" | Next2U base={base_id} ★{stars} risco={band} escore={score}"
         )
+    _apply_age_modifier(result, ctx, profile_id, stars)
     return result
+
+
+def _apply_age_modifier(result: Any, ctx: PatientContext, profile_id: int, stars: int) -> None:
+    """Idade ≥65 promove ★→★★ nos perfis 5 e 12 (next2u_extensions).
+
+    Só sobe. O next2u_id continua o da variante do catálogo (a ramificação da
+    matriz não muda); a promoção fica registrada na explicação e nas notas.
+    """
+    from src.clinical_intelligence.next2u_extensions import (
+        AGE_PROMOTION_PROFILES,
+        age_promoted_stars,
+    )
+
+    age = getattr(ctx, "age_years", None)
+    new_stars = age_promoted_stars(stars, profile_id, age)
+    if new_stars <= stars:
+        return
+    social_note = (result.care_pathway or {}).get("social_note")
+    result.stars = new_stars
+    result.max_severity = STAR_TO_SEVERITY[new_stars]
+    result.care_pathway = dict(CARE_PATHWAY[new_stars])
+    if social_note:
+        result.care_pathway["social_note"] = social_note
+    note = (
+        f"Idade {int(age)} anos (≥65): prioridade promovida de ★{stars} para "
+        f"★{new_stars}. Fonte: {AGE_PROMOTION_PROFILES[profile_id]}"
+    )
+    result.explanation = (getattr(result, "explanation", "") or "") + " | " + note
+    notes = getattr(result, "clinical_notes", None)
+    if isinstance(notes, list):
+        notes.append(note)
