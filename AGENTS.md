@@ -24,6 +24,10 @@ O Language v1 (`data/models/language_v1/`) só busca teses. Não participa da de
 - Não mostre intervalo conformal enquanto `data/models/conformal_calibration.json` seguir degenerado: 188 sequências, `q_hat` 1,0 em 6h e 0,0 em 24h.
 - Não acrescente modelo de linguagem, local ou por API, para redigir parecer clínico. Isso não muda a evidência.
 
+## RAG clínico
+
+`src/clinical_rag/` busca em protocolo/literatura pública e conteúdo sintético (`data/clinical_rag/corpus/`). Leia `docs/clinical_rag/README.md`. Fica desligado (`CLINICAL_RAG_ENABLED=false`). O gerador é extrativo, toda resposta cita o trecho e sai para revisão do clínico, e pergunta com dado de paciente é recusada. Não ligue o RAG à matriz de alertas nem ao escore. Rode `python run_clinical_rag_eval.py --gate` ao mexer no corpus ou no motor.
+
 ## Auditor de segurança e LGPD
 
 O bot está em `docs/auditor/BOT.md`. Gere o relatório com `python run_auditoria_lgpd.py`. O texto marca evidência e lacuna. Não chame o projeto de certificado, não invente controlador, encarregado ou contrato de nuvem, e não copie segredo, chave ou dado de paciente. A hipótese que o companion exige, o RIPD, o registro de operações, a retenção e o plano de incidente estão em `docs/privacidade/`.

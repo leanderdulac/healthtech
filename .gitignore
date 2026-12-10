@@ -86,3 +86,6 @@ saude_responsiva_secure/_vendor_src/**/__pycache__/
 *.tar.gz
 
 .env.production.local
+
+# Conjunto de ouro do RAG clínico: perguntas sintéticas, sem dado de paciente
+!data/clinical_rag/golden/*.jsonl
