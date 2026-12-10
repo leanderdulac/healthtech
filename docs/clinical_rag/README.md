@@ -5,10 +5,10 @@ híbrida com RAG Fusion; (3) fallback automático e escore de confiança com rec
 abaixo do limiar; (4) avaliação contínua de fidelidade e alucinação com conjunto
 de ouro sintético.
 
-Estado: **código e avaliação prontos, desligado**. As rotas existem na API
-secure, mas devolvem 404 até `CLINICAL_RAG_ENABLED=true`. O pacote e o corpus
-entram na imagem secure no próximo deploy, com a flag desligada. A flag só liga
-depois da revisão clínica dos 9 documentos.
+Estado: **em produção com a flag ligada** (decisão do Leandro em 09/12/2026).
+As rotas `/api/v1/clinical-rag/*` exigem escopo admin e devolvem 404 com
+`CLINICAL_RAG_ENABLED=false`. Toda resposta segue `pendente_revisao_clinica`; a
+revisão clínica dos 9 documentos do corpus continua pendente.
 
 ## Regras que o código garante
 
@@ -20,6 +20,7 @@ depois da revisão clínica dos 9 documentos.
 | Toda resposta traz citação `[n]` para um trecho com referência pública | `engine._extractive`, checado em `faithfulness.py` |
 | Toda resposta sai `requires_clinician_review=true`, `review_status=pendente_revisao_clinica` | `engine.RagAnswer` |
 | Abaixo do limiar de confiança a resposta é recusada | `RagConfig.confidence_threshold` |
+| Urgência em curso, dose/uso de remédio, população fora do corpus (criança, gestante) e conduta pessoal (exercício, dieta, chá) são recusadas antes da busca, com motivo explícito; urgência manda ligar para o SAMU (192) | `src/clinical_rag/lay.py::scope_guard` |
 | Sem LLM. O gerador é extrativo (frases do corpus) | `engine.ClinicalRAG._extractive` |
 | Alerta e escore continuam na matriz determinística; o RAG não lê nem altera `clinical_intelligence` | — |
 
@@ -66,13 +67,45 @@ pergunta ──► guarda de PHI ──► variações (RAG Fusion: original, si
   ponderados por IDF. Conceito fora do vocabulário do corpus pesa como o termo
   mais raro. Se não cobrir, recusa com `resposta_nao_cobre_pergunta`.
 
+## Linguagem leiga
+
+Pergunta de paciente ou familiar quase nunca usa o termo do protocolo ("coração
+acelerado", "fico zonzo ao levantar", "oxigênio no sangue"). Três peças tratam
+isso, todas determinísticas e sem LLM (`src/clinical_rag/lay.py`):
+
+1. **Dicionário curado leigo → técnico** (`LAY_RULES`, regex em português sem
+   acento). Alimenta as variantes da busca (BM25 e vetor, via RAG Fusion) e os
+   grupos de conceito da checagem de cobertura. A regra só acrescenta
+   equivalentes; não afirma fato clínico e não remove palavra da pergunta.
+2. **Palavras de conversa** (`FILLERS`: "sofá", "marcou", "preocupar"…) não
+   contam como conceito na cobertura, a menos que uma regra as transforme em
+   conceito ("em casa" → monitorização residencial).
+3. **Guardas de escopo** (`scope_guard`): recusa antes da busca, com motivo
+   (`urgencia_em_curso`, `dose_ou_medicamento`, `populacao_nao_coberta`,
+   `conduta_fora_do_escopo`) e orientação. Tornam explícitas recusas que antes
+   dependiam de a busca "não achar nada". `RagConfig.scope_guards=False` desliga
+   as guardas para medir só a recuperação.
+
+A pontuação de frases do gerador extrativo e `answer_coverage` usam os mesmos
+grupos de conceito. A etapa de fallback escolhida é a de maior confiança, assim
+confiança e cobertura vêm sempre do mesmo conjunto de trechos (é o que a
+calibração mede).
+
+Para ampliar o dicionário: acrescente a regra em `LAY_RULES`, uma pergunta
+leiga em `dev` e rode a calibração. Não use `lay_test` nem `hard` para ajuste.
+O dicionário não cria conteúdo: se o corpus não trata do assunto (por exemplo, a
+meta de pressão no diabético), a recusa é a resposta certa.
+
 ## Avaliação contínua
 
-`data/clinical_rag/golden/golden_v1.jsonl`: 89 perguntas sintéticas.
+`data/clinical_rag/golden/golden_v1.jsonl`: 169 perguntas sintéticas.
 
-- `dev` (44): calibra os limiares. 22 devem ser recusadas (assuntos que o corpus
-  não trata, parte deles do mesmo domínio clínico) e 22 são respondíveis (parte
-  em linguagem leiga).
+- `dev` (79): calibra os limiares. 34 devem ser recusadas (assuntos que o corpus
+  não trata, urgência, dose, população não coberta) e 45 são respondíveis (23
+  delas em linguagem leiga, `LDA*`/`LDR*`).
+- `lay_test` (35): 23 respondíveis e 12 a recusar, todas em linguagem leiga
+  (`LTA*`/`LTR*`). Retido do ajuste do dicionário e das guardas; medido uma vez
+  depois da calibração. Teste `test_lay_split_gate`.
 - `test` (35): portão do CI. O teste
   `tests/test_clinical_rag.py::test_continuous_eval_gate_on_test_split` roda em
   todo PR (o job de testes já executa `pytest tests/`). Inclui 3 perguntas com

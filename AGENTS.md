@@ -26,7 +26,7 @@ O Language v1 (`data/models/language_v1/`) só busca teses. Não participa da de
 
 ## RAG clínico
 
-`src/clinical_rag/` busca em protocolo/literatura pública e conteúdo sintético (`data/clinical_rag/corpus/`). Leia `docs/clinical_rag/README.md`. Fica desligado (`CLINICAL_RAG_ENABLED=false`). O gerador é extrativo, toda resposta cita o trecho e sai para revisão do clínico, e pergunta com dado de paciente é recusada. Não ligue o RAG à matriz de alertas nem ao escore. Rode `python run_clinical_rag_eval.py --gate` ao mexer no corpus ou no motor.
+`src/clinical_rag/` busca em protocolo/literatura pública e conteúdo sintético (`data/clinical_rag/corpus/`). Leia `docs/clinical_rag/README.md`. Em produção a flag `CLINICAL_RAG_ENABLED` está ligada (rotas só com escopo admin; respostas seguem `pendente_revisao_clinica`) e no ambiente local fica desligada por padrão. Cobre linguagem leiga por dicionário curado e recusa urgência, dose, criança/gestante e conduta pessoal (`src/clinical_rag/lay.py`). O gerador é extrativo, toda resposta cita o trecho e sai para revisão do clínico, e pergunta com dado de paciente é recusada. Não ligue o RAG à matriz de alertas nem ao escore. Rode `python run_clinical_rag_eval.py --gate` ao mexer no corpus ou no motor.
 
 ## Auditor de segurança e LGPD
 

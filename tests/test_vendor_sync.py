@@ -168,6 +168,7 @@ VENDORED_RAG = (
     "text.py",
     "embeddings.py",
     "corpus.py",
+    "lay.py",
     "retrieval.py",
     "faithfulness.py",
     "engine.py",
