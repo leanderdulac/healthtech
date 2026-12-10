@@ -1,4 +1,4 @@
--- 007_whatsapp_care_plan.sql
+-- 008_whatsapp_care_plan.sql
 -- Cloud SQL: healthtech-pg (project healthtech-gcp-2026)
 --
 -- Lembretes de medicação e avisos de plano de cuidado via WhatsApp (SM Click).
@@ -17,12 +17,15 @@
 --     wa_care_dispatches, wa_care_schedules, wa_care_consents, wa_care_selections,
 --     wa_care_medications, wa_care_plan_items, wa_care_plans;
 --
--- Campos de texto clínico e telefone gravam o envelope enc1: (R8) quando
--- FIELD_ENCRYPTION_KEY está configurada; o telefone tem índice cego bi1.
+-- Pseudonimização (decisão Next2U 10/12/2026): patient_ref guarda o índice cego
+-- bi1. do patient_id (FIELD_BLIND_INDEX_KEY); o valor só existe cifrado (enc1:)
+-- em patient_id_enc. Texto clínico, telefone e nome autorizado gravam enc1:.
+-- Retenção: ver purge_expired() (90 dias para log/relatos/fila resolvida).
 
 CREATE TABLE IF NOT EXISTS wa_care_plans (
     care_plan_id TEXT PRIMARY KEY,
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
+    patient_id_enc TEXT NOT NULL,
     origin TEXT NOT NULL,
     status TEXT NOT NULL,
     hospitalization_id TEXT,
@@ -35,7 +38,7 @@ CREATE TABLE IF NOT EXISTS wa_care_plans (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_wa_care_plans_patient ON wa_care_plans (patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_plans_patient ON wa_care_plans (patient_ref);
 
 CREATE TABLE IF NOT EXISTS wa_care_plan_items (
     care_plan_item_id TEXT PRIMARY KEY,
@@ -75,7 +78,8 @@ CREATE INDEX IF NOT EXISTS ix_wa_care_medications_plan ON wa_care_medications (c
 
 CREATE TABLE IF NOT EXISTS wa_care_selections (
     selection_id TEXT PRIMARY KEY,
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
+    patient_id_enc TEXT NOT NULL,
     priority TEXT NOT NULL,
     hospitalization_id TEXT,
     transition_id TEXT,
@@ -85,11 +89,11 @@ CREATE TABLE IF NOT EXISTS wa_care_selections (
     ended_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS ix_wa_care_selections_patient ON wa_care_selections (patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_selections_patient ON wa_care_selections (patient_ref);
 
 CREATE TABLE IF NOT EXISTS wa_care_consents (
     consent_id TEXT PRIMARY KEY,
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
     channel TEXT NOT NULL,
     recipient_role TEXT NOT NULL,
     recipient_phone_enc TEXT NOT NULL,
@@ -106,11 +110,11 @@ CREATE TABLE IF NOT EXISTS wa_care_consents (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_wa_care_consents_patient ON wa_care_consents (patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_consents_patient ON wa_care_consents (patient_ref);
 
 CREATE TABLE IF NOT EXISTS wa_care_schedules (
     schedule_id TEXT PRIMARY KEY,
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
     care_plan_id TEXT NOT NULL REFERENCES wa_care_plans (care_plan_id),
     target_kind TEXT NOT NULL,
     target_id TEXT NOT NULL,
@@ -125,14 +129,15 @@ CREATE TABLE IF NOT EXISTS wa_care_schedules (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_wa_care_schedules_patient ON wa_care_schedules (patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_schedules_patient ON wa_care_schedules (patient_ref);
 
 -- Log de envios. dispatch_key é a idempotência: uma ocorrência
 -- (agenda + horário UTC + destinatário) gera no máximo uma linha, para sempre.
 CREATE TABLE IF NOT EXISTS wa_care_dispatches (
     dispatch_id TEXT PRIMARY KEY,
     dispatch_key TEXT NOT NULL UNIQUE,
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
+    patient_id_enc TEXT NOT NULL,
     schedule_id TEXT NOT NULL REFERENCES wa_care_schedules (schedule_id),
     consent_id TEXT NOT NULL REFERENCES wa_care_consents (consent_id),
     message_kind TEXT NOT NULL,
@@ -151,7 +156,7 @@ CREATE TABLE IF NOT EXISTS wa_care_dispatches (
 );
 
 CREATE INDEX IF NOT EXISTS ix_wa_care_dispatches_status ON wa_care_dispatches (status, scheduled_for);
-CREATE INDEX IF NOT EXISTS ix_wa_care_dispatches_patient ON wa_care_dispatches (patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_dispatches_patient ON wa_care_dispatches (patient_ref);
 
 CREATE TABLE IF NOT EXISTS wa_care_dispatch_events (
     event_id TEXT PRIMARY KEY,
@@ -171,7 +176,7 @@ CREATE TABLE IF NOT EXISTS wa_care_reports (
     report_id TEXT PRIMARY KEY,
     provider_event_id TEXT NOT NULL UNIQUE,
     dispatch_id TEXT NOT NULL REFERENCES wa_care_dispatches (dispatch_id),
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
     report_code TEXT NOT NULL,
     declared_respondent_role TEXT,
     identity_verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -179,12 +184,13 @@ CREATE TABLE IF NOT EXISTS wa_care_reports (
     received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_wa_care_reports_patient ON wa_care_reports (patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_reports_patient ON wa_care_reports (patient_ref);
 
 -- Fila para a enfermeira da sala de operações. Só care_plan:write resolve.
 CREATE TABLE IF NOT EXISTS wa_care_review_items (
     review_id TEXT PRIMARY KEY,
-    patient_id TEXT NOT NULL,
+    patient_ref TEXT NOT NULL,
+    patient_id_enc TEXT NOT NULL,
     dispatch_id TEXT REFERENCES wa_care_dispatches (dispatch_id),
     report_id TEXT REFERENCES wa_care_reports (report_id),
     reason_code TEXT NOT NULL,
@@ -196,4 +202,4 @@ CREATE TABLE IF NOT EXISTS wa_care_review_items (
     resolution_code TEXT
 );
 
-CREATE INDEX IF NOT EXISTS ix_wa_care_review_items_status ON wa_care_review_items (status, patient_id);
+CREATE INDEX IF NOT EXISTS ix_wa_care_review_items_status ON wa_care_review_items (status, patient_ref);

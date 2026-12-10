@@ -78,6 +78,7 @@ class SmClickPushAdapter:
             "idempotency_key": item["idempotency_key"],
             "to": item["recipient"]["phone_e164"],
             "text": item["message_text"],
+            "meta_template": item.get("meta_template"),
             "reply_options": item["reply_options"],
             "metadata": {
                 "message_kind": item["message_kind"],
@@ -132,13 +133,12 @@ def run_push_cycle(
     dry_run = bool(settings.whatsapp_care_plan_dry_run)
     if not dry_run and adapter is None:
         adapter = build_adapter(settings)
-    items = care.collect_due(now=now, claim=True, limit=limit, patient_filter=patient_filter)
+    items = care.collect_due(now=now, claim=True, dry_run=dry_run, limit=limit, patient_filter=patient_filter)
     results: List[Dict[str, Any]] = []
     for item in items:
         did = item["dispatch_id"]
         if dry_run:
-            care.mark_dry_run(did)
-            results.append({"dispatch_id": did, "status": "DRY_RUN"})
+            results.append({"dispatch_id": did, "status": "DRY_RUN", "message_text": item["message_text"]})
             continue
         outcome = adapter.send(item)
         event_id = f"core-push.{did}.{item['claim_token']}"

@@ -1,14 +1,16 @@
 # WhatsApp (SM Click): lembretes de medicação e avisos de plano de cuidado
 
-Status: **PROPOSTO, desligado**. Código no branch `feat/whatsapp-care-plan`, PR em rascunho.
-Não há deploy, a migração 007 não foi aplicada, nenhuma credencial foi criada e
-nenhuma mensagem real foi enviada. Os testes usam só dados sintéticos.
+Status: **canal pronto no servidor, envio real DESLIGADO (dry-run)**. As 10 pendências
+de decisão foram **decididas pela equipe Next2U em 10/12/2026** (seção "Decisões"),
+com a responsabilidade assumida pela Next2U no lugar da validação do Rafael.
+Envio real só com `WHATSAPP_CARE_PLAN_DRY_RUN=false` depois de os modelos estarem
+aprovados na Meta e o SM Click homologado. Os testes usam só dados sintéticos.
 
 Origem do pedido: roadmap `docs/engineering/WHATSAPP_CARE_PLAN_ROADMAP.md` do
 next2u-web (PR #72, Rafael) e pedido do Leandro em 07/12/2026 ("construa e integre").
 O roadmap marca a frente como PROPOSED / CONCEPTUAL e pede contrato de backend antes
-de qualquer endpoint. Este PR é essa proposta de contrato, implementada atrás de
-flag para o Rafael validar. Nada aqui vale como aprovação clínica.
+de qualquer endpoint. Este documento é esse contrato. Os textos não fazem conduta
+clínica: só lembram o que a equipe registrou e encaminham urgência ao SAMU 192.
 
 ## Arquitetura
 
@@ -34,14 +36,14 @@ Web (BFF, care_plan:write) ──► Core /api/v1/whatsapp-care ──► SM Cli
 | `CARE_PLAN_WRITE_API_KEY` | `care_plan:write` | BFF da Web | cadastrar plano, itens, medicação, seleção, consentimento, agenda; ver prévia, log e fila; resolver item de revisão; retomar envio |
 | `SMCLICK_CARE_PLAN_API_KEY` | `whatsapp:care_plan` | SM Click | `GET /due`, `POST /dispatches/{id}/status`, `POST /reports` |
 | `SMCLICK_READ_API_KEY` (já existe) | `wearables:read` | SM Click | **nada** neste canal (403). Ver o paciente não autoriza enviar conteúdo |
-| admin | todos | operação | `GET /status`, `POST /push/run` |
+| admin | todos | operação | `GET /status`, `POST /push/run`, `POST /retention/run` |
 
 `ALLOWED_PATIENT_IDS` continua valendo para as chaves não-admin: o SM Click só
 recebe devidos e só reporta envios dos pacientes liberados (hoje os 7 do piloto).
 
-## Modelo de dados (migração 007, aditiva, fora do boot)
+## Modelo de dados (migração 008, aditiva, fora do boot)
 
-`saude_responsiva_secure/migrations/007_whatsapp_care_plan.sql`. Só faz `CREATE TABLE/INDEX
+`saude_responsiva_secure/migrations/008_whatsapp_care_plan.sql`. Só faz `CREATE TABLE/INDEX
 IF NOT EXISTS` e não está em `MIGRATION_NAMES`, então subir o código não cria tabela.
 Aplicar só com OK:
 
@@ -64,6 +66,10 @@ WHATSAPP_CARE_PLAN_MIGRATION_CONFIRM=yes DATABASE_URL=... python scripts/apply_w
 
 Texto ao paciente, instrução do remédio, data/local do evento, nome autorizado e
 telefone gravam o envelope `enc1:` da R8 quando `FIELD_ENCRYPTION_KEY` está ativa.
+`patient_id` **não fica em claro** em nenhuma tabela do canal: `patient_ref` é o índice
+cego `bi1.` (HMAC com `FIELD_BLIND_INDEX_KEY`, contexto `wa_care.patient_id`) usado nas
+buscas, e `patient_id_enc` é o envelope `enc1:` usado para devolver o ID à API.
+O texto final da mensagem não é gravado; o Core o remonta a partir do conteúdo aprovado.
 
 ## Regras do SM Click → onde estão garantidas
 
@@ -101,21 +107,25 @@ os textos não estiverem aprovados ou o modo não for pull.
 ```json
 {
   "ok": true,
-  "template_version": "wa-care-v0-proposto",
+  "dry_run": false,
+  "template_version": "wa-care-v1-2026-12-10",
   "items": [
     {
       "dispatch_id": "wad_…",
       "idempotency_key": "wa1.<sha256>",
       "claim_token": "…",
+      "dry_run": false,
       "lease_until": "2026-12-09T15:10:00.000Z",
       "patient_id": "PAT-…",
       "priority": "POST_DISCHARGE",
       "message_kind": "MEDICATION_DOSE",
       "scheduled_for": "2026-12-09T15:00:00.000Z",
       "recipient": {"consent_id": "cons_…", "role": "PATIENT", "phone_e164": "+55…"},
-      "message_text": "Este é um lembrete do horário registrado pela equipe para …",
+      "message_text": "Next2U: lembrete do horário registrado pela sua equipe: … Emergência: ligue 192 (SAMU) ou vá ao pronto-socorro. Para não receber mais, responda SAIR.",
+      "meta_template": {"name": "next2u_medication_dose_patient_v1", "language": "pt_BR", "category": "UTILITY",
+                        "variables": {"conteudo": "…"}},
       "reply_options": [{"code": "DONE", "label": "Já segui"}, {"code": "DOUBT", "label": "Tenho dúvida"}],
-      "template_version": "wa-care-v0-proposto",
+      "template_version": "wa-care-v1-2026-12-10",
       "content_version": "med:MED-…:v1"
     }
   ]
@@ -123,8 +133,16 @@ os textos não estiverem aprovados ou o modo não for pull.
 ```
 
 O SM Click deve usar `idempotency_key` como chave externa do disparo. Se receber o
-mesmo item de novo, não envia outra vez. Envie `message_text` como está: o Core
-já aplicou o conteúdo aprovado.
+mesmo item de novo, não envia outra vez. Envie `message_text` como está (ou o modelo
+`meta_template` com as variáveis dadas): o Core já aplicou o conteúdo aprovado.
+
+O primeiro item de cada consentimento é sempre `message_kind: "WELCOME"` (apresentação).
+Nenhum lembrete clínico daquele destinatário sai antes de a apresentação ter recibo
+`SENT`/`DELIVERED`/`READ` (ou `DRY_RUN` em homologação).
+
+**Dry-run** (`WHATSAPP_CARE_PLAN_DRY_RUN=true`, padrão): `/due` monta a mensagem, marca o
+envio como `DRY_RUN` (terminal), devolve `dry_run: true`, `claim_token: null` e o telefone
+**mascarado**. Item dry-run não deve ser enviado.
 
 ### 2. Recibo: `POST /dispatches/{dispatch_id}/status`
 
@@ -140,8 +158,12 @@ O status nunca volta atrás (DELIVERED depois SENT fica DELIVERED). Repetir o
 
 ```json
 {"dispatch_id": "wad_…", "provider_event_id": "id-único", "report_code": "DONE",
- "declared_respondent_role": "PATIENT|CAREGIVER|UNKNOWN", "occurred_at": "…"}
+ "keyword": "SAIR", "declared_respondent_role": "PATIENT|CAREGIVER|UNKNOWN", "occurred_at": "…"}
 ```
+
+`keyword` é opcional e serve só para opt-out: se o paciente digitar SAIR, PARAR, STOP,
+CANCELAR ou DESCADASTRAR (maiúsculas, minúsculas ou acentos tanto faz), mande a palavra
+em `keyword`; o Core trata como `OPT_OUT` mesmo sem `report_code`. A palavra não é gravada.
 
 | Código | Efeito no Core |
 |---|---|
@@ -151,10 +173,11 @@ O status nunca volta atrás (DELIVERED depois SENT fica DELIVERED). Repetir o
 | `WRONG_NUMBER`, `REFUSED` | canal **suspenso**; exige novo consentimento |
 | `OPT_OUT` | consentimento **revogado** |
 
-A resposta traz `decision` (`RECORDED` ou `HUMAN_REVIEW`). Para `DOUBT`, traz também
-`suggested_reply_text` com o texto-base do roadmap ("Essa dúvida precisa ser avaliada
-pela equipe…"). Silêncio não é adesão, recusa ou confirmação. O SM Click não
-deve inventar triagem: mal-estar segue o protocolo de urgência já aprovado pela equipe.
+A resposta traz `decision` (`RECORDED` ou `HUMAN_REVIEW`), `urgent` (mal-estar ou pedido
+de humano) e `suggested_reply_text`, o texto curto aprovado que o SM Click deve responder
+(ex.: urgência → "se for uma emergência, ligue agora para o SAMU (192) ou vá ao
+pronto-socorro mais próximo…"). Silêncio não é adesão, recusa ou confirmação. O SM Click
+não faz triagem nem dá orientação clínica.
 
 ## Contrato para a Web (BFF, `care_plan:write`)
 
@@ -168,7 +191,7 @@ deve inventar triagem: mal-estar segue o protocolo de urgência já aprovado pel
 | `POST /schedules`, `POST /schedules/{id}/pause|resume|cancel` | horários definidos pela equipe |
 | `GET /patients/{id}/preview` | prévia individual: texto por destinatário, motivos de bloqueio, telefone mascarado |
 | `GET /patients/{id}/dispatches` | programado, reservado, enviado, entregue, lido, falha, incerto, cancelado |
-| `GET /review-items?status=OPEN` | fila da enfermeira |
+| `GET /review-items?status=OPEN` | fila da enfermeira; itens `urgent: true` vêm primeiro |
 | `POST /review-items/{id}/resolve` | `{resolved_by, resolution_code, resume_routine}` |
 | `POST /dispatches/{id}/requeue` | decisão humana de tentar o mesmo envio (dentro da tolerância) |
 
@@ -177,10 +200,10 @@ deve inventar triagem: mal-estar segue o protocolo de urgência já aprovado pel
 | Env | Padrão | Efeito |
 |---|---|---|
 | `WHATSAPP_CARE_PLAN_ENABLED` | `false` | `/due` e push respondem 503 |
-| `WHATSAPP_CARE_PLAN_TEMPLATES_APPROVED_VERSION` | vazio | precisa ser igual a `wa-care-v0-proposto` (ou à versão aprovada) para liberar |
+| `WHATSAPP_CARE_PLAN_TEMPLATES_APPROVED_VERSION` | vazio | precisa ser igual a `wa-care-v1-2026-12-10` para liberar |
 | `WHATSAPP_CARE_PLAN_MODE` | `pull` | `push` liga `POST /push/run` e desliga `/due` |
-| `WHATSAPP_CARE_PLAN_DRY_RUN` | `true` | push não chama o provedor; envio fica `DRY_RUN` |
-| `WHATSAPP_CARE_PLAN_WINDOW_START` / `_END` | `08:00` / `20:00` | horários fora da janela são recusados |
+| `WHATSAPP_CARE_PLAN_DRY_RUN` | `true` | **interruptor do envio real.** Vale para pull e push: o envio fica `DRY_RUN`, o telefone sai mascarado e o provedor não é chamado. Envio real = `false` |
+| `WHATSAPP_CARE_PLAN_WINDOW_START` / `_END` | `08:00` / `20:00` | horários fora da janela são recusados na agenda e ignorados na geração dos devidos |
 | `WHATSAPP_CARE_PLAN_MAX_PER_PATIENT_DAY` | `6` | limite de lembretes/dia |
 | `WHATSAPP_CARE_PLAN_LOOKAHEAD_MINUTES` / `_GRACE_MINUTES` / `_CLAIM_LEASE_MINUTES` | 15 / 60 / 10 | antecedência, tolerância e reserva |
 | `SMCLICK_PUSH_URL` / `SMCLICK_PUSH_TOKEN` | vazio | só no push real; a URL tem de ser https |
@@ -188,34 +211,66 @@ deve inventar triagem: mal-estar segue o protocolo de urgência já aprovado pel
 Fusos aceitos: IANA brasileiros com offset fixo (o Brasil não tem horário de verão
 desde 2019), sem depender de tzdata na imagem.
 
-## Para ativar (nada disso foi feito)
+## Ativação (10/12/2026)
 
-1. Rafael valida o contrato e os textos; Leandro dá OK ao merge.
-2. Deploy da revisão sem tráfego, com a flag desligada; teste e troca de tráfego.
-3. Aplicar a migração 007 (script com confirmação).
-4. Criar no Secret Manager `next2u-care-plan-write-key` e `next2u-smclick-care-plan-key`
-   e ligar ao Cloud Run como `CARE_PLAN_WRITE_API_KEY` / `SMCLICK_CARE_PLAN_API_KEY`.
-   Entregar a chave do SM Click só por canal seguro (nunca WhatsApp ou e-mail).
-5. Definir a versão de textos aprovada e ligar a flag em homologação, com um
-   destinatário da própria equipe e paciente sintético.
-6. SM Click implementa o pull (ou confirma a API para o push) e mapeia os botões nos códigos de relato.
-7. Produção com um paciente pós-alta selecionado, depois ampliar.
+1. Decisões abaixo registradas; merge do PR #47 com OK do Leandro.
+2. Backup on-demand do Cloud SQL e migração 008 aplicada (aditiva) por job com confirmação.
+3. Segredos `next2u-care-plan-write-key` e `next2u-smclick-care-plan-key` criados no Secret
+   Manager e ligados ao Cloud Run como `CARE_PLAN_WRITE_API_KEY` / `SMCLICK_CARE_PLAN_API_KEY`.
+   A chave do SM Click só vai por canal seguro (nunca WhatsApp ou e-mail).
+4. Revisão nova com `WHATSAPP_CARE_PLAN_ENABLED=true`, versão de textos `wa-care-v1-2026-12-10`,
+   modo `pull` e **`WHATSAPP_CARE_PLAN_DRY_RUN=true`**. Homologação com paciente fictício.
+5. Falta (fora do Core): o SM Click submeter os modelos `next2u_*_v1` à Meta (categoria
+   UTILITY, pt_BR), implementar o pull a cada 5 min, mapear botões → `report_code`, mandar
+   SAIR/PARAR em `keyword` e responder com `suggested_reply_text`.
+6. Envio real: depois da aprovação dos modelos na Meta e de um teste com telefone da
+   própria equipe, trocar só `WHATSAPP_CARE_PLAN_DRY_RUN=false` (com `--update-env-vars`).
+   Começar com um paciente pós-alta selecionado e consentido, depois ampliar.
 
-## Pendências de decisão (Rafael)
+## Decisões (decididas pela equipe Next2U em 10/12/2026)
 
-1. **Textos clínicos.** Os modelos vêm das mensagens-base do roadmap (`wa-care-v0-proposto`). Precisam de aprovação e de versão.
-2. **Modelos da Meta.** Mensagem iniciada pela empresa fora da janela de 24 h exige modelo (template) aprovado no WhatsApp Business. Falta confirmar com o SM Click como os textos viram modelos e variáveis.
-3. **Janela e cadência.** O padrão conservador é 08:00–20:00 no fuso do paciente, até 6 por dia, antecedência de 15 min e tolerância de 60 min.
-4. **Quem cadastra e concilia a medicação.** A proposta é a enfermeira responsável do plano (`reconciled_by`). O Core não extrai posologia de texto livre.
-5. **Opt-in e identidade.** Falta definir o termo, a base legal LGPD, os métodos aceitos de verificação e a política para o cuidador.
-6. **Primeiro contato.** Apresentação institucional antes do primeiro conteúdo clínico: o modelo "Apresentar plano" do roadmap ainda não foi ativado.
-7. **Urgência.** Hoje o Core só pausa a rotina e enfileira quando o relato é de mal-estar. Falta o texto do protocolo que o SM Click mostra.
-8. **Telas da Web.** Seleção, consentimento, agenda, prévia, log e fila. Contrato acima; proposta no next2u-web em branch próprio.
-9. **R8.** `patient_id` está em claro nas tabelas novas, como estava em `device_patient_overrides` antes da 005. Falta decidir se entra índice cego.
-10. **Retenção.** Prazo de guarda do log de envios e dos relatos.
+Antes eram "pendências de decisão (Rafael)". A Next2U assumiu a responsabilidade e decidiu
+pelo caminho mais conservador, alinhado à ANS e à LGPD.
+
+1. **Textos.** Versão `wa-care-v1-2026-12-10`. Mensagens curtas, não diagnósticas, sem
+   conduta clínica, sempre com o prefixo "Next2U:" e o rodapé fixo "Emergência: ligue 192
+   (SAMU) ou vá ao pronto-socorro. Para não receber mais, responda SAIR." O texto ao paciente
+   cadastrado pela equipe tem no máximo 300 caracteres (instrução do remédio: 200) e não pode
+   ter link ou endereço de site (antiphishing). O Core só repete o que a equipe registrou.
+2. **Modelos da Meta.** Um modelo UTILITY por tipo de mensagem × destinatário, em pt_BR,
+   chamado `next2u_<tipo>_<destinatário>_v1` (ex.: `next2u_medication_dose_patient_v1`),
+   com as variáveis `nome`, `conteudo` e `quando`. Cada item devolve `meta_template`. Nada
+   sai de verdade antes da aprovação dos modelos na Meta.
+3. **Janela e cadência.** 08:00–20:00 no fuso do paciente, até 6 lembretes por dia,
+   antecedência de 15 min, tolerância de 60 min. A janela vale na agenda e de novo na
+   geração dos devidos.
+4. **Medicação.** Só a enfermeira ou o médico responsável cadastra e concilia
+   (`reconciled_by` = ID do profissional). Nunca o ACS, o bot ou o SM Click. O Core não
+   extrai posologia de texto livre; sem conciliação não há lembrete.
+5. **Opt-in e identidade.** Opt-in explícito por paciente × canal × destinatário, com
+   evidência e verificação de identidade registradas pela equipe (base legal: LGPD art. 11,
+   II, "f" — tutela da saúde — mais o consentimento específico para o canal). Cuidador só
+   com nome autorizado. Opt-out a qualquer momento por SAIR (também PARAR, STOP, CANCELAR,
+   DESCADASTRAR): consentimento revogado na hora e resposta de confirmação.
+6. **Primeiro contato.** Mensagem de apresentação (`WELCOME`) obrigatória por consentimento
+   antes de qualquer conteúdo clínico. Se a apresentação falhar, nada clínico sai até a
+   enfermeira resolver o item de revisão.
+7. **Urgência.** Mal-estar ou pedido de humano: rotina pausada, item de revisão marcado
+   `urgent` (primeiro da fila) e resposta fixa encaminhando ao SAMU 192 ou ao pronto-socorro.
+   O bot não faz triagem nem orienta conduta.
+8. **Telas da Web.** As telas (next2u-web PR #82) são especificação, não pré-requisito da
+   ativação. Até a Web existir, a sala de operações usa a API do Core com a chave
+   `care_plan:write`. O PR #82 segue sem merge.
+9. **Pseudonimização (R8).** `patient_id` não fica em claro: `patient_ref` = índice cego
+   `bi1.` e `patient_id_enc` = envelope `enc1:` em todas as tabelas do canal.
+10. **Retenção mínima.** O texto da mensagem não é gravado. Log de envios, recibos, relatos
+   e itens de revisão resolvidos: 90 dias. Consentimento revogado ou suspenso: telefone e
+   nome apagados após 30 dias; o registro do consentimento (quem, quando, evidência,
+   revogação) fica como prova enquanto o plano existir. Rotina: `POST /retention/run`
+   (admin; sem `apply=true` só conta). Ainda sem agendador automático.
 
 ## Testes
 
-`tests/test_whatsapp_care_plan.py`: 32 casos com dados sintéticos. Rodam em SQLite
+`tests/test_whatsapp_care_plan.py`: 39 casos com dados sintéticos. Rodam em SQLite
 por padrão e em Postgres real com `WA_CARE_TEST_POSTGRES_URL`. O push usa
 `httpx.MockTransport`; nenhuma rede real é chamada.

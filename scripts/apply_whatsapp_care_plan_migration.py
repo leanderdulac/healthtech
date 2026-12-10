@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aplica a migração 007 (WhatsApp / plano de cuidado), fora do boot.
+"""Aplica a migração 008 (WhatsApp / plano de cuidado), fora do boot.
 
 Aditiva e idempotente (só CREATE TABLE/INDEX IF NOT EXISTS). Recusa rodar sem
 ``WHATSAPP_CARE_PLAN_MIGRATION_CONFIRM=yes``. Só rode com OK explícito do Leandro.

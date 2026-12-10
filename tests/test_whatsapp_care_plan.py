@@ -54,6 +54,8 @@ def env(monkeypatch):
     monkeypatch.setenv("WHATSAPP_CARE_PLAN_ENABLED", "true")
     monkeypatch.setenv("WHATSAPP_CARE_PLAN_TEMPLATES_APPROVED_VERSION", care.TEMPLATE_VERSION)
     monkeypatch.setenv("WHATSAPP_CARE_PLAN_MODE", "pull")
+    # Testes do fluxo "real" (homologado): dry-run desligado; testes de dry-run ligam explicitamente.
+    monkeypatch.setenv("WHATSAPP_CARE_PLAN_DRY_RUN", "false")
     monkeypatch.setenv("SMCLICK_READ_API_KEY", SMCLICK_READ_KEY)
     monkeypatch.delenv("ALLOWED_PATIENT_IDS", raising=False)
     get_settings.cache_clear()
@@ -99,7 +101,9 @@ def _ok(resp, code=200):
     return resp.json()
 
 
-def setup_discharge_patient(c, pid=P1, *, phone="+5511900000001", priority="POST_DISCHARGE", med_time="12:00"):
+def setup_discharge_patient(
+    c, pid=P1, *, phone="+5511900000001", priority="POST_DISCHARGE", med_time="12:00", welcome=True
+):
     plan = f"CP-SINT-{pid[-4:]}"
     _ok(
         c.put(
@@ -172,7 +176,17 @@ def setup_discharge_patient(c, pid=P1, *, phone="+5511900000001", priority="POST
         ),
         201,
     )["schedule"]
-    return {"plan": plan, "consent": consent, "med_schedule": med}
+    welcomes = ack_welcome(pid) if welcome else []
+    return {"plan": plan, "consent": consent, "med_schedule": med, "welcomes": welcomes}
+
+
+def ack_welcome(pid, status="DELIVERED"):
+    """Mensagem de apresentação (obrigatória antes de qualquer lembrete clínico)."""
+    items = care.collect_due(patient_filter=lambda p: p == pid)
+    assert items and all(i["message_kind"] == "WELCOME" for i in items), items
+    for i in items:
+        care.report_status(i["dispatch_id"], {"status": status, "provider_event_id": f"evt-welcome-{i['dispatch_id']}"})
+    return items
 
 
 def _count(engine, table, where="1=1", **params):
@@ -437,7 +451,7 @@ def test_due_flow_is_idempotent_and_prioritizes_discharge(client, engine):
     assert {o["code"] for o in med["reply_options"]} >= {"DONE", "DOUBT", "NEED_HELP"}
     # Repetir a busca não duplica nem reentrega o que já foi reivindicado.
     assert _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"] == []
-    assert _count(engine, "wa_care_dispatches") == 3
+    assert _count(engine, "wa_care_dispatches", "message_kind<>'WELCOME'") == 3
 
 
 def test_no_consent_means_nothing_due_and_preview_explains(client, engine):
@@ -473,7 +487,7 @@ def test_status_receipts_are_monotonic_and_idempotent(client, engine):
     assert r["duplicate"] is True
     r = _ok(client.post(url, headers=SMCLICK, json={"status": "FAILED", "provider_event_id": "evt-sint-3"}))
     assert r["status"] == "DELIVERED" and not r["applied"]
-    assert _count(engine, "wa_care_dispatches") == 1
+    assert _count(engine, "wa_care_dispatches", "message_kind<>'WELCOME'") == 1
 
 
 def test_failure_goes_to_nurse_and_never_creates_new_dispatch(client, engine, clock):
@@ -489,7 +503,7 @@ def test_failure_goes_to_nurse_and_never_creates_new_dispatch(client, engine, cl
     assert r["status"] == "FAILED" and r["review_id"]
     clock["now"] = FIXED_NOW + timedelta(minutes=5)
     assert _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"] == []
-    assert _count(engine, "wa_care_dispatches") == 1
+    assert _count(engine, "wa_care_dispatches", "message_kind<>'WELCOME'") == 1
     reviews = _ok(client.get("/api/v1/whatsapp-care/review-items", headers=WEB))["items"]
     assert [rv["reason_code"] for rv in reviews] == ["DELIVERY_FAILED"]
     # Decisão humana: tentar o MESMO envio.
@@ -744,6 +758,7 @@ def test_caregiver_message_uses_authorized_name(client):
 def test_push_dry_run_never_calls_provider(client, env, engine):
     setup_discharge_patient(client, P1)
     env.setenv("WHATSAPP_CARE_PLAN_MODE", "push")
+    env.setenv("WHATSAPP_CARE_PLAN_DRY_RUN", "true")
     get_settings.cache_clear()
     assert client.get("/api/v1/whatsapp-care/due", headers=SMCLICK).status_code == 503
     r = _ok(client.post("/api/v1/whatsapp-care/push/run", headers=ADMIN))
@@ -790,7 +805,9 @@ def test_push_adapter_refuses_insecure_config():
         push.SmClickPushAdapter("https://smclick.invalid", "")
 
 
-def test_status_endpoint_reports_gate(client):
+def test_status_endpoint_reports_gate(client, env):
+    env.setenv("WHATSAPP_CARE_PLAN_DRY_RUN", "true")
+    get_settings.cache_clear()
     body = _ok(client.get("/api/v1/whatsapp-care/status", headers=ADMIN))
     assert body["schema_ready"] is True and body["gate"] == "open" and body["dry_run"] is True
 
@@ -814,6 +831,12 @@ def test_phone_and_clinical_text_are_encrypted_at_rest(client, engine, monkeypat
         assert phone.startswith("enc1:") and "+55119" not in phone
         assert index.startswith("bi1.")
         assert ins.startswith("enc1:") and "Sintético" not in ins
+        # patient_id pseudonimizado em todas as tabelas do canal.
+        with engine.connect() as conn:
+            for table in ("wa_care_plans", "wa_care_selections", "wa_care_consents", "wa_care_schedules", "wa_care_dispatches"):
+                row = dict(conn.execute(text(f"SELECT * FROM {table}")).mappings().first())
+                assert row["patient_ref"].startswith("bi1."), table
+                assert P1 not in str(row), table
         items = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"]
         assert items[0]["recipient"]["phone_e164"] == "+5511900000001"
         assert "Medicamento Sintético A" in items[0]["message_text"]
@@ -821,3 +844,121 @@ def test_phone_and_clinical_text_are_encrypted_at_rest(client, engine, monkeypat
         monkeypatch.delenv("FIELD_ENCRYPTION_KEY", raising=False)
         monkeypatch.delenv("FIELD_BLIND_INDEX_KEY", raising=False)
         field_crypto.reset_cache()
+
+
+# ------------------------------------------------------------------ decisões Next2U 10/12/2026
+
+
+def test_welcome_precedes_any_clinical_message(client, engine):
+    setup_discharge_patient(client, P1, welcome=False)
+    first = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"]
+    assert [i["message_kind"] for i in first] == ["WELCOME"]
+    msg = first[0]["message_text"]
+    assert msg.startswith("Next2U:") and "192" in msg and "SAIR" in msg
+    assert first[0]["meta_template"]["name"] == "next2u_welcome_patient_v1"
+    # Enquanto a apresentação não for confirmada, nenhum lembrete clínico sai.
+    assert _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"] == []
+    _ok(
+        client.post(
+            f"/api/v1/whatsapp-care/dispatches/{first[0]['dispatch_id']}/status",
+            headers=SMCLICK,
+            json={"status": "DELIVERED", "provider_event_id": "evt-sint-welcome"},
+        )
+    )
+    nxt = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"]
+    assert [i["message_kind"] for i in nxt] == ["MEDICATION_DOSE"]
+    assert nxt[0]["meta_template"]["language"] == "pt_BR"
+    assert nxt[0]["meta_template"]["category"] == "UTILITY"
+
+
+def test_failed_welcome_blocks_clinical_until_nurse(client, engine):
+    setup_discharge_patient(client, P1, welcome=False)
+    ack_welcome(P1, status="FAILED")
+    assert _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"] == []
+    assert _count(engine, "wa_care_review_items", "reason_code='DELIVERY_FAILED' AND status='OPEN'") == 1
+
+
+def test_pull_dry_run_builds_message_without_sendable_phone(client, env, engine):
+    env.setenv("WHATSAPP_CARE_PLAN_DRY_RUN", "true")
+    get_settings.cache_clear()
+    setup_discharge_patient(client, P1, welcome=False)
+    body = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))
+    assert body["dry_run"] is True
+    item = body["items"][0]
+    assert item["dry_run"] is True and item["claim_token"] is None
+    assert item["recipient"]["phone_e164"] != "+5511900000001" and "*" in item["recipient"]["phone_e164"]
+    assert "SAIR" in item["message_text"]
+    assert _count(engine, "wa_care_dispatches", "status='DRY_RUN'") == 1
+    # Item dry-run é terminal: não aceita recibo de envio.
+    r = client.post(
+        f"/api/v1/whatsapp-care/dispatches/{item['dispatch_id']}/status",
+        headers=SMCLICK,
+        json={"status": "SENT", "provider_event_id": "evt-sint-dry"},
+    )
+    assert r.status_code in (200, 409)
+    assert _count(engine, "wa_care_dispatches", "status='SENT'") == 0
+    # A apresentação em dry-run libera o fluxo clínico também em dry-run (homologação ponta a ponta).
+    nxt = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"]
+    assert [i["message_kind"] for i in nxt] == ["MEDICATION_DOSE"] and nxt[0]["dry_run"] is True
+
+
+def test_sair_keyword_revokes_consent(client, engine):
+    ctx = setup_discharge_patient(client, P1)
+    item = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"][0]
+    r = _ok(
+        client.post(
+            "/api/v1/whatsapp-care/reports",
+            headers=SMCLICK,
+            json={"dispatch_id": item["dispatch_id"], "provider_event_id": "rep-sint-sair", "keyword": " sair "},
+        )
+    )
+    assert r["report_code"] == "OPT_OUT"
+    assert "não vai mais receber" in r["suggested_reply_text"].lower()
+    assert _count(engine, "wa_care_consents", "consent_id=:c AND status='REVOKED'", c=ctx["consent"]["consent_id"]) == 1
+    clock_items = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"]
+    assert clock_items == []
+
+
+def test_unwell_is_urgent_and_points_to_samu(client):
+    setup_discharge_patient(client, P1)
+    item = _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))["items"][0]
+    r = _ok(
+        client.post(
+            "/api/v1/whatsapp-care/reports",
+            headers=SMCLICK,
+            json={"dispatch_id": item["dispatch_id"], "provider_event_id": "rep-sint-unwell2", "report_code": "UNWELL"},
+        )
+    )
+    assert r["urgent"] is True and "192" in r["suggested_reply_text"]
+    reviews = _ok(client.get("/api/v1/whatsapp-care/review-items", headers=WEB))["items"]
+    assert reviews[0]["urgent"] is True and reviews[0]["patient_id"] == P1
+
+
+def test_patient_text_rejects_links_and_long_text(client):
+    setup_discharge_patient(client, P1)
+    base = "/api/v1/whatsapp-care/plans/CP-SINT-0001/items/ITEM-SINT-0001-B"
+    payload = {"care_type": "GUIDANCE", "catalog_ref": "hydration", "status": "PENDING", "content_approved_by": NURSE}
+    r = client.put(base, headers=WEB, json={**payload, "patient_content": "veja em https://exemplo.invalid"})
+    assert r.status_code == 422 and "link" in r.text
+    r = client.put(base, headers=WEB, json={**payload, "patient_content": "x" * 301})
+    assert r.status_code == 422
+
+
+def test_retention_purges_old_operational_data(client, engine, clock):
+    ctx = setup_discharge_patient(client, P1)
+    _ok(client.get("/api/v1/whatsapp-care/due", headers=SMCLICK))
+    _ok(client.post(f"/api/v1/whatsapp-care/consents/{ctx['consent']['consent_id']}/revoke", headers=WEB, json={"reason": "teste sintético"}))
+    assert client.post("/api/v1/whatsapp-care/retention/run", headers=WEB).status_code == 403
+    clock["now"] = FIXED_NOW + timedelta(days=91)
+    dry = _ok(client.post("/api/v1/whatsapp-care/retention/run", headers=ADMIN))
+    assert dry["applied"] is False and dry["dispatches"] >= 1 and dry["consent_contacts"] == 1
+    before = _count(engine, "wa_care_dispatches")
+    assert before >= 1
+    done = _ok(client.post("/api/v1/whatsapp-care/retention/run?apply=true", headers=ADMIN))
+    assert done["applied"] is True
+    open_refs = _count(engine, "wa_care_review_items", "status='OPEN'")
+    assert _count(engine, "wa_care_dispatches") <= open_refs
+    with engine.connect() as conn:
+        phone = conn.execute(text("SELECT recipient_phone_enc FROM wa_care_consents")).scalar()
+        evidence = conn.execute(text("SELECT consent_evidence FROM wa_care_consents")).scalar()
+    assert phone == "REMOVIDO" and evidence  # prova do consentimento permanece

@@ -36,8 +36,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 
-MIGRATION_NAME = "007_whatsapp_care_plan.sql"
-TEMPLATE_VERSION = "wa-care-v0-proposto"
+MIGRATION_NAME = "008_whatsapp_care_plan.sql"
+TEMPLATE_VERSION = "wa-care-v1-2026-12-10"
 CHANNEL = "WHATSAPP"
 
 PLAN_ORIGINS = frozenset({"PERSONALIZED", "ALERT_AFTER_ACS_VISIT", "HOSPITAL_DISCHARGE"})
@@ -93,6 +93,11 @@ PAUSE_CODES = frozenset({"HUMAN_REQUESTED", "UNWELL"})
 # Interrompem o canal: precisa de novo consentimento (não retomável por "resolver").
 SUSPEND_CODES = frozenset({"WRONG_NUMBER", "REFUSED"})
 REVOKE_CODES = frozenset({"OPT_OUT"})
+URGENT_REPORT_CODES = frozenset({"UNWELL", "HUMAN_REQUESTED"})
+
+# Retenção mínima (decisão Next2U 10/12/2026).
+RETENTION_DAYS_OPERATIONAL = 90
+RETENTION_DAYS_PHONE_AFTER_REVOCATION = 30
 
 REPLY_OPTIONS_CARE = [
     {"code": "DONE", "label": "Consegui realizar"},
@@ -136,7 +141,7 @@ _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 class CareStoreUnavailable(RuntimeError):
-    """Banco ausente ou migração 007 não aplicada."""
+    """Banco ausente ou migração 008 não aplicada."""
 
 
 class CareValidationError(ValueError):
@@ -249,6 +254,28 @@ def _mask_phone(phone: Optional[str]) -> str:
     return f"{phone[:4]}*****{phone[-2:]}"
 
 
+_PATIENT_AAD = "wa_care.patient_id"
+
+
+def patient_ref(patient_id: str) -> str:
+    """Pseudônimo do paciente nas tabelas do canal (índice cego bi1. quando a R8 está ativa)."""
+    crypto = _crypto()
+    if not crypto.is_enabled() or crypto.is_blind_index(patient_id):
+        return patient_id
+    return crypto.blind_index(patient_id, context=_PATIENT_AAD)
+
+
+def _penc(patient_id: str) -> str:
+    return _seal(patient_id, _PATIENT_AAD)
+
+
+def _pid(row: Dict[str, Any]) -> Optional[str]:
+    enc = row.get("patient_id_enc")
+    if enc:
+        return _open(enc, _PATIENT_AAD)
+    return row.get("patient_ref")
+
+
 def _settings():
     from app.config import get_settings
 
@@ -311,12 +338,12 @@ def _require_engine(engine: Optional[Engine] = None) -> Engine:
 
 
 def apply_schema(engine: Optional[Engine] = None, *, confirm: bool = False) -> str:
-    """Cria as tabelas da 007. Em Postgres exige ``confirm=True`` (nunca no boot)."""
+    """Cria as tabelas da 008. Em Postgres exige ``confirm=True`` (nunca no boot)."""
     engine = _require_engine(engine)
     dialect = (engine.dialect.name or "").lower()
     if dialect != "sqlite" and not confirm:
         raise CareStoreUnavailable(
-            "Migração 007 só é aplicada com confirmação explícita "
+            "Migração 008 só é aplicada com confirmação explícita "
             "(scripts/apply_whatsapp_care_plan_migration.py)."
         )
     sql = migration_sql_path().read_text(encoding="utf-8")
@@ -350,7 +377,7 @@ def schema_ready(engine: Optional[Engine] = None) -> bool:
 def require_schema(engine: Optional[Engine] = None) -> Engine:
     engine = _require_engine(engine)
     if not schema_ready(engine):
-        raise CareStoreUnavailable("Migração 007 (WhatsApp/plano de cuidado) não aplicada.")
+        raise CareStoreUnavailable("Migração 008 (WhatsApp/plano de cuidado) não aplicada.")
     return engine
 
 
@@ -422,20 +449,21 @@ def upsert_plan(data: Dict[str, Any], actor: str, engine: Optional[Engine] = Non
     tz_name = data.get("timezone") or "America/Sao_Paulo"
     tz_offset(tz_name)
     version = int(data.get("plan_version") or 1)
+    pref = patient_ref(patient_id)
     now = iso(utcnow())
     with engine.begin() as conn:
         existing = _row(
             conn.execute(text("SELECT * FROM wa_care_plans WHERE care_plan_id=:id"), {"id": plan_id})
         )
-        if existing and existing["patient_id"] != patient_id:
+        if existing and existing["patient_ref"] != pref:
             raise CareConflict("care_plan_id pertence a outro paciente; Patient 1:N CarePlan não se funde.")
         if existing and version < int(existing["plan_version"]):
             raise CareConflict("Versão do plano mais antiga que a gravada.")
         conn.execute(
             text(
-                "INSERT INTO wa_care_plans (care_plan_id, patient_id, origin, status, hospitalization_id, "
+                "INSERT INTO wa_care_plans (care_plan_id, patient_ref, patient_id_enc, origin, status, hospitalization_id, "
                 "transition_id, plan_version, responsible_professional_id, timezone, created_by, created_at, updated_at) "
-                "VALUES (:id, :pid, :origin, :status, :hosp, :trans, :ver, :resp, :tz, :actor, :now, :now) "
+                "VALUES (:id, :pid, :penc, :origin, :status, :hosp, :trans, :ver, :resp, :tz, :actor, :now, :now) "
                 "ON CONFLICT (care_plan_id) DO UPDATE SET origin=excluded.origin, status=excluded.status, "
                 "hospitalization_id=excluded.hospitalization_id, transition_id=excluded.transition_id, "
                 "plan_version=excluded.plan_version, responsible_professional_id=excluded.responsible_professional_id, "
@@ -443,7 +471,8 @@ def upsert_plan(data: Dict[str, Any], actor: str, engine: Optional[Engine] = Non
             ),
             {
                 "id": plan_id,
-                "pid": patient_id,
+                "pid": pref,
+                "penc": _penc(patient_id),
                 "origin": origin,
                 "status": status,
                 "hosp": hosp,
@@ -470,7 +499,7 @@ def upsert_plan(data: Dict[str, Any], actor: str, engine: Optional[Engine] = Non
 def _plan_out(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "care_plan_id": row["care_plan_id"],
-        "patient_id": row["patient_id"],
+        "patient_id": _pid(row),
         "origin": row["origin"],
         "status": row["status"],
         "hospitalization_id": row["hospitalization_id"],
@@ -479,6 +508,21 @@ def _plan_out(row: Dict[str, Any]) -> Dict[str, Any]:
         "responsible_professional_id": row["responsible_professional_id"],
         "timezone": row["timezone"],
     }
+
+
+_LINK_RE = re.compile(r"(https?://|www\.|\b[a-z0-9-]+\.(com|br|net|org|io|ly)\b)", re.IGNORECASE)
+
+
+def _guard_patient_text(value: Any, field_name: str, max_len: int) -> Optional[str]:
+    """Texto que vai ao paciente: curto, sem link (antiphishing), sem quebra de linha."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text_value = " ".join(value.split())
+    if len(text_value) > max_len:
+        raise CareValidationError(f"{field_name} passa de {max_len} caracteres; mensagens devem ser curtas.")
+    if _LINK_RE.search(text_value):
+        raise CareValidationError(f"{field_name} não pode conter link ou endereço de site.")
+    return text_value
 
 
 def _get_plan(conn, plan_id: str) -> Dict[str, Any]:
@@ -499,8 +543,7 @@ def upsert_item(plan_id: str, item_id: str, data: Dict[str, Any], actor: str, en
     if status not in ITEM_STATUSES:
         raise CareValidationError("status do item inválido.")
     catalog_ref = (data.get("catalog_ref") or "").strip() or None
-    content = data.get("patient_content")
-    content = content.strip() if isinstance(content, str) and content.strip() else None
+    content = _guard_patient_text(data.get("patient_content"), "patient_content", 300)
     approved_by = validate_official_id(data.get("content_approved_by"), "content_approved_by", required=False)
     event_id = validate_official_id(data.get("official_event_id"), "official_event_id", required=False)
     event_confirmed_at = parse_ts(data.get("event_confirmed_at"))
@@ -572,8 +615,7 @@ def upsert_medication(
     status = data.get("status")
     if status not in MEDICATION_STATUSES:
         raise CareValidationError("status da medicação inválido.")
-    instruction = data.get("instruction_text")
-    instruction = instruction.strip() if isinstance(instruction, str) and instruction.strip() else None
+    instruction = _guard_patient_text(data.get("instruction_text"), "instruction_text", 200)
     source = (data.get("source") or "").strip()
     if not source:
         raise CareValidationError("source (origem da orientação) é obrigatório.")
@@ -654,11 +696,12 @@ def select_patient(data: Dict[str, Any], actor: str, engine: Optional[Engine] = 
     if priority == "POST_DISCHARGE" and not (hosp and trans):
         raise CareValidationError("Seleção pós-alta exige hospitalization_id e transition_id oficiais.")
     selected_by = validate_official_id(data.get("selected_by"), "selected_by")
+    pref = patient_ref(patient_id)
     with engine.begin() as conn:
         active = _row(
             conn.execute(
-                text("SELECT * FROM wa_care_selections WHERE patient_id=:pid AND status='ACTIVE'"),
-                {"pid": patient_id},
+                text("SELECT * FROM wa_care_selections WHERE patient_ref=:pid AND status='ACTIVE'"),
+                {"pid": pref},
             )
         )
         if active:
@@ -666,10 +709,10 @@ def select_patient(data: Dict[str, Any], actor: str, engine: Optional[Engine] = 
         sid = new_id("sel")
         conn.execute(
             text(
-                "INSERT INTO wa_care_selections (selection_id, patient_id, priority, hospitalization_id, transition_id, "
-                "status, selected_by, selected_at) VALUES (:sid, :pid, :pr, :h, :t, 'ACTIVE', :by, :now)"
+                "INSERT INTO wa_care_selections (selection_id, patient_ref, patient_id_enc, priority, hospitalization_id, "
+                "transition_id, status, selected_by, selected_at) VALUES (:sid, :pid, :penc, :pr, :h, :t, 'ACTIVE', :by, :now)"
             ),
-            {"sid": sid, "pid": patient_id, "pr": priority, "h": hosp, "t": trans, "by": selected_by, "now": iso(utcnow())},
+            {"sid": sid, "pid": pref, "penc": _penc(patient_id), "pr": priority, "h": hosp, "t": trans, "by": selected_by, "now": iso(utcnow())},
         )
     return {"selection_id": sid, "patient_id": patient_id, "priority": priority, "status": "ACTIVE"}
 
@@ -684,7 +727,7 @@ def end_selection(selection_id: str, actor: str, engine: Optional[Engine] = None
             text("UPDATE wa_care_selections SET status='ENDED', ended_at=:now WHERE selection_id=:id"),
             {"id": selection_id, "now": iso(utcnow())},
         )
-        _cancel_open_dispatches(conn, "patient_id=:pid", {"pid": row["patient_id"]}, "selection_ended")
+        _cancel_open_dispatches(conn, "patient_ref=:pid", {"pid": row["patient_ref"]}, "selection_ended")
     return {"selection_id": selection_id, "status": "ENDED"}
 
 
@@ -716,14 +759,14 @@ def grant_consent(data: Dict[str, Any], actor: str, engine: Optional[Engine] = N
     with engine.begin() as conn:
         conn.execute(
             text(
-                "INSERT INTO wa_care_consents (consent_id, patient_id, channel, recipient_role, recipient_phone_enc, "
+                "INSERT INTO wa_care_consents (consent_id, patient_ref, channel, recipient_role, recipient_phone_enc, "
                 "recipient_phone_index, authorized_patient_name_enc, content_scopes, status, consent_evidence, "
                 "identity_verified_by, identity_verification_method, recorded_by, granted_at, updated_at) VALUES "
                 "(:id, :pid, :ch, :role, :phone, :pidx, :name, :scopes, 'GRANTED', :ev, :vb, :vm, :rb, :now, :now)"
             ),
             {
                 "id": consent_id,
-                "pid": patient_id,
+                "pid": patient_ref(patient_id),
                 "ch": CHANNEL,
                 "role": role,
                 "phone": _seal(phone, f"wa_care_consents.recipient_phone:{consent_id}"),
@@ -781,11 +824,11 @@ class Eligibility:
     reply_options: List[Dict[str, str]] = field(default_factory=list)
 
 
-def _active_selection(conn, patient_id: str) -> Optional[Dict[str, Any]]:
+def _active_selection(conn, pref: str) -> Optional[Dict[str, Any]]:
     return _row(
         conn.execute(
-            text("SELECT * FROM wa_care_selections WHERE patient_id=:pid AND status='ACTIVE'"),
-            {"pid": patient_id},
+            text("SELECT * FROM wa_care_selections WHERE patient_ref=:pid AND status='ACTIVE'"),
+            {"pid": pref},
         )
     )
 
@@ -917,11 +960,12 @@ def create_schedule(data: Dict[str, Any], actor: str, engine: Optional[Engine] =
     if valid_until and valid_until <= valid_from:
         raise CareValidationError("valid_until deve ser posterior a valid_from.")
     now = utcnow()
+    pref = patient_ref(patient_id)
     with engine.begin() as conn:
-        if not _active_selection(conn, patient_id):
+        if not _active_selection(conn, pref):
             raise CareValidationError("Paciente não está selecionado para o canal WhatsApp na Web.")
         plan = _get_plan(conn, plan_id)
-        if plan["patient_id"] != patient_id:
+        if plan["patient_ref"] != pref:
             raise CareValidationError("Plano não pertence ao paciente.")
         tz_name = data.get("timezone") or plan["timezone"]
         tz_offset(tz_name)
@@ -930,8 +974,8 @@ def create_schedule(data: Dict[str, Any], actor: str, engine: Optional[Engine] =
             raise CareValidationError("Alvo ainda não pode gerar lembrete.", elig.reasons)
         active = _rows(
             conn.execute(
-                text("SELECT * FROM wa_care_schedules WHERE patient_id=:pid AND status='ACTIVE'"),
-                {"pid": patient_id},
+                text("SELECT * FROM wa_care_schedules WHERE patient_ref=:pid AND status='ACTIVE'"),
+                {"pid": pref},
             )
         )
         per_day = len(times) + sum(len(s["local_times"].split(",")) for s in active)
@@ -963,13 +1007,13 @@ def create_schedule(data: Dict[str, Any], actor: str, engine: Optional[Engine] =
         sid = new_id("sch")
         conn.execute(
             text(
-                "INSERT INTO wa_care_schedules (schedule_id, patient_id, care_plan_id, target_kind, target_id, local_times, "
+                "INSERT INTO wa_care_schedules (schedule_id, patient_ref, care_plan_id, target_kind, target_id, local_times, "
                 "days_of_week, timezone, valid_from, valid_until, status, created_by, created_at, updated_at) VALUES "
                 "(:sid, :pid, :plan, :kind, :tid, :times, :days, :tz, :vf, :vu, 'ACTIVE', :by, :now, :now)"
             ),
             {
                 "sid": sid,
-                "pid": patient_id,
+                "pid": pref,
                 "plan": plan_id,
                 "kind": kind,
                 "tid": target_id,
@@ -1020,39 +1064,94 @@ def set_schedule_status(schedule_id: str, status: str, actor: str, engine: Optio
 
 
 # --------------------------------------------------------------------------- rendering
+# Textos decididos pela equipe Next2U em 10/12/2026 (wa-care-v1). Curtos, sem
+# diagnóstico e sem conduta clínica. Todo texto identifica a Next2U, lembra que o
+# canal não atende emergência (SAMU 192 / pronto-socorro) e ensina o opt-out (SAIR).
+
+FOOTER = " Emergência: ligue 192 (SAMU) ou vá ao pronto-socorro. Para não receber mais, responda SAIR."
 
 _TEMPLATES = {
+    ("WELCOME", "PATIENT"): (
+        "Next2U: olá! Com a sua autorização, sua equipe de saúde vai enviar por aqui "
+        "lembretes do seu plano de cuidado. Este canal não atende emergências."
+    ),
+    ("WELCOME", "CAREGIVER"): (
+        "Next2U: olá! Com a sua autorização, a equipe de saúde de {name} vai enviar por aqui "
+        "lembretes do plano de cuidado. Este canal não atende emergências."
+    ),
     ("CARE_ITEM", "PATIENT"): (
-        "Este é um lembrete do cuidado combinado com a equipe: {content}. "
-        "Você conseguiu realizar essa atividade ou precisa de ajuda?"
+        "Next2U: lembrete do cuidado combinado com sua equipe: {content}. "
+        "Conseguiu fazer ou precisa de ajuda?"
     ),
     ("CARE_ITEM", "CAREGIVER"): (
-        "Este é um lembrete do cuidado combinado para {name}: {content}. "
-        "A pessoa conseguiu realizar essa atividade ou precisa de ajuda?"
+        "Next2U: lembrete do cuidado combinado para {name}: {content}. "
+        "A pessoa conseguiu fazer ou precisa de ajuda?"
     ),
     ("MEDICATION_DOSE", "PATIENT"): (
-        "Este é um lembrete do horário registrado pela equipe para {content}. "
-        "Você já seguiu essa orientação neste horário ou tem alguma dúvida?"
+        "Next2U: lembrete do horário registrado pela sua equipe: {content}. "
+        "Já seguiu essa orientação ou tem alguma dúvida?"
     ),
     ("MEDICATION_DOSE", "CAREGIVER"): (
-        "Este é um lembrete do horário registrado pela equipe para {content} ({name}). "
-        "A pessoa já seguiu essa orientação neste horário ou há alguma dúvida?"
+        "Next2U: lembrete do horário registrado pela equipe para {name}: {content}. "
+        "A orientação já foi seguida ou há alguma dúvida?"
     ),
-    ("CONFIRMED_EVENT", "PATIENT"): "Lembrete: {content} em {event_when}. Precisa de ajuda com essa programação?",
+    ("CONFIRMED_EVENT", "PATIENT"): "Next2U: lembrete: {content} em {event_when}. Precisa de ajuda com essa programação?",
     ("CONFIRMED_EVENT", "CAREGIVER"): (
-        "Lembrete para {name}: {content} em {event_when}. Precisa de ajuda com essa programação?"
+        "Next2U: lembrete para {name}: {content} em {event_when}. Precisa de ajuda com essa programação?"
     ),
     ("POST_DISCHARGE_FOLLOWUP", "PATIENT"): (
-        "Sobre as orientações recebidas após a alta, há alguma dificuldade para seguir "
-        "os cuidados combinados com a equipe?"
+        "Next2U: sobre as orientações recebidas na alta, você tem alguma dificuldade para "
+        "seguir os cuidados combinados com sua equipe?"
     ),
     ("POST_DISCHARGE_FOLLOWUP", "CAREGIVER"): (
-        "Sobre as orientações recebidas após a alta de {name}, há alguma dificuldade para "
+        "Next2U: sobre as orientações recebidas na alta de {name}, há alguma dificuldade para "
         "seguir os cuidados combinados com a equipe?"
     ),
 }
 
-DOUBT_REPLY_TEXT = "Essa dúvida precisa ser avaliada pela equipe. Não posso orientar mudança de remédio por aqui."
+URGENCY_TEXT = (
+    "Next2U: se for uma emergência, ligue agora para o SAMU (192) ou vá ao pronto-socorro "
+    "mais próximo. Sua equipe de saúde foi avisada."
+)
+REPLY_TEXTS = {
+    "DONE": "Next2U: obrigado, sua resposta foi registrada.",
+    "NOT_DONE": "Next2U: obrigado, sua resposta foi registrada.",
+    "DONT_KNOW": "Next2U: obrigado, sua resposta foi registrada.",
+    "DOUBT": (
+        "Next2U: essa dúvida precisa ser avaliada pela sua equipe de saúde, que foi avisada. "
+        "Não posso orientar mudança de remédio por aqui."
+    ),
+    "NEED_HELP": "Next2U: avisamos sua equipe de saúde. Se for uma emergência, ligue 192 (SAMU) ou vá ao pronto-socorro.",
+    "ACCESS_DIFFICULTY": "Next2U: avisamos sua equipe de saúde. Se for uma emergência, ligue 192 (SAMU) ou vá ao pronto-socorro.",
+    "OUT_OF_MEDICATION": "Next2U: avisamos sua equipe de saúde. Se for uma emergência, ligue 192 (SAMU) ou vá ao pronto-socorro.",
+    "OTHER": "Next2U: avisamos sua equipe de saúde. Se for uma emergência, ligue 192 (SAMU) ou vá ao pronto-socorro.",
+    "UNWELL": URGENCY_TEXT,
+    "HUMAN_REQUESTED": URGENCY_TEXT,
+    "WRONG_NUMBER": "Next2U: obrigado por avisar. Não enviaremos mais mensagens para este número.",
+    "REFUSED": "Next2U: tudo bem. Não enviaremos mais mensagens para este número.",
+    "OPT_OUT": "Next2U: pronto, você não vai mais receber lembretes por aqui. Para voltar, fale com sua equipe de saúde.",
+}
+DOUBT_REPLY_TEXT = REPLY_TEXTS["DOUBT"]
+
+# Palavras que o SM Click deve mapear para OPT_OUT (o Core também aceita em `keyword`).
+OPT_OUT_KEYWORDS = frozenset({"SAIR", "PARAR", "STOP", "CANCELAR", "DESCADASTRAR"})
+
+META_TEMPLATE_LANGUAGE = "pt_BR"
+META_TEMPLATE_CATEGORY = "UTILITY"
+
+
+def meta_template_name(kind: str, role: str) -> str:
+    return f"next2u_{kind.lower()}_{role.lower()}_v1"
+
+
+def normalize_keyword(value: Optional[str]) -> Optional[str]:
+    import unicodedata
+
+    if not value:
+        return None
+    text_value = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode("ascii")
+    text_value = re.sub(r"[^A-Za-z]", "", text_value).upper()
+    return text_value or None
 
 
 def render_message(kind: str, role: str, *, content: Optional[str], name: Optional[str], event_when: Optional[str]) -> str:
@@ -1061,14 +1160,31 @@ def render_message(kind: str, role: str, *, content: Optional[str], name: Option
         content=(content or "").rstrip(". "),
         name=name or "",
         event_when=event_when or "",
-    )
+    ) + FOOTER
 
 
-def _consents_for(conn, patient_id: str, scope: str) -> List[Dict[str, Any]]:
+def meta_template(kind: str, role: str, *, content: Optional[str], name: Optional[str], event_when: Optional[str]) -> Dict[str, Any]:
+    template = _TEMPLATES[(kind, role)]
+    variables: Dict[str, str] = {}
+    if "{name}" in template:
+        variables["nome"] = name or ""
+    if "{content}" in template:
+        variables["conteudo"] = (content or "").rstrip(". ")
+    if "{event_when}" in template:
+        variables["quando"] = event_when or ""
+    return {
+        "name": meta_template_name(kind, role),
+        "language": META_TEMPLATE_LANGUAGE,
+        "category": META_TEMPLATE_CATEGORY,
+        "variables": variables,
+    }
+
+
+def _consents_for(conn, pref: str, scope: str) -> List[Dict[str, Any]]:
     rows = _rows(
         conn.execute(
-            text("SELECT * FROM wa_care_consents WHERE patient_id=:pid AND status='GRANTED' AND channel=:ch"),
-            {"pid": patient_id, "ch": CHANNEL},
+            text("SELECT * FROM wa_care_consents WHERE patient_ref=:pid AND status='GRANTED' AND channel=:ch"),
+            {"pid": pref, "ch": CHANNEL},
         )
     )
     return [r for r in rows if scope in (r["content_scopes"] or "").split(",")]
@@ -1078,7 +1194,7 @@ def _schedule_eligibility(conn, sched: Dict[str, Any], at: datetime) -> Tuple[El
     reasons: List[str] = []
     if sched["status"] != "ACTIVE":
         reasons.append(f"agenda {sched['status']}")
-    selection = _active_selection(conn, sched["patient_id"])
+    selection = _active_selection(conn, sched["patient_ref"])
     if not selection:
         reasons.append("paciente não selecionado na Web")
     vf = parse_ts(sched["valid_from"])
@@ -1100,24 +1216,25 @@ def preview_patient(patient_id: str, engine: Optional[Engine] = None) -> Dict[st
     """Prévia individual: o que sairia, para quem, e por que algo está bloqueado."""
     engine = require_schema(engine)
     patient_id = validate_official_id(patient_id, "patient_id")
+    pref = patient_ref(patient_id)
     now = utcnow()
     out: List[Dict[str, Any]] = []
     with engine.connect() as conn:
-        selection = _active_selection(conn, patient_id)
+        selection = _active_selection(conn, pref)
         scheds = _rows(
             conn.execute(
-                text("SELECT * FROM wa_care_schedules WHERE patient_id=:pid AND status <> 'CANCELLED'"),
-                {"pid": patient_id},
+                text("SELECT * FROM wa_care_schedules WHERE patient_ref=:pid AND status <> 'CANCELLED'"),
+                {"pid": pref},
             )
         )
         all_consents = _rows(
-            conn.execute(text("SELECT * FROM wa_care_consents WHERE patient_id=:pid"), {"pid": patient_id})
+            conn.execute(text("SELECT * FROM wa_care_consents WHERE patient_ref=:pid"), {"pid": pref})
         )
         for sched in scheds:
             elig, _ = _schedule_eligibility(conn, sched, now)
             recipients = []
             if elig.scope:
-                for consent in _consents_for(conn, patient_id, elig.scope):
+                for consent in _consents_for(conn, pref, elig.scope):
                     name = _open(
                         consent["authorized_patient_name_enc"],
                         f"wa_care_consents.authorized_name:{consent['consent_id']}",
@@ -1204,7 +1321,7 @@ def _expire(conn, now: datetime, grace: timedelta) -> None:
     for row in _rows(
         conn.execute(
             text(
-                "SELECT dispatch_id, patient_id, scheduled_for, lease_until, status FROM wa_care_dispatches "
+                "SELECT dispatch_id, patient_ref, patient_id_enc, scheduled_for, lease_until, status FROM wa_care_dispatches "
                 "WHERE status IN ('PENDING','CLAIMED')"
             )
         )
@@ -1223,7 +1340,8 @@ def _expire(conn, now: datetime, grace: timedelta) -> None:
                 if (result.rowcount or 0) == 1:
                     _open_review(
                         conn,
-                        patient_id=row["patient_id"],
+                        patient_ref=row["patient_ref"],
+                        patient_id_enc=row["patient_id_enc"],
                         reason="DELIVERY_UNCERTAIN",
                         dispatch_id=row["dispatch_id"],
                         report_id=None,
@@ -1239,35 +1357,96 @@ def _expire(conn, now: datetime, grace: timedelta) -> None:
             )
 
 
+WELCOME_DONE_STATUSES = frozenset({"SENT", "DELIVERED", "READ", "DRY_RUN"})
+
+
+def _welcome_state(conn, consent_id: str) -> str:
+    """done | in_flight | blocked | needed. Apresentação vem antes de qualquer conteúdo clínico."""
+    rows = _rows(
+        conn.execute(
+            text("SELECT dispatch_id, status FROM wa_care_dispatches WHERE consent_id=:cid AND message_kind='WELCOME'"),
+            {"cid": consent_id},
+        )
+    )
+    statuses = {r["status"] for r in rows}
+    if statuses & WELCOME_DONE_STATUSES:
+        return "done"
+    if statuses & {"PENDING", "CLAIMED"}:
+        return "in_flight"
+    for r in rows:
+        if r["status"] in {"FAILED", "UNCERTAIN"}:
+            open_review = conn.execute(
+                text("SELECT 1 FROM wa_care_review_items WHERE dispatch_id=:d AND status='OPEN'"),
+                {"d": r["dispatch_id"]},
+            ).fetchone()
+            if open_review:
+                return "blocked"
+    return "needed"
+
+
+def _insert_dispatch(conn, *, key: str, sched: Dict[str, Any], selection: Dict[str, Any], consent_id: str, kind: str, at: datetime, now: datetime) -> None:
+    conn.execute(
+        text(
+            "INSERT INTO wa_care_dispatches (dispatch_id, dispatch_key, patient_ref, patient_id_enc, schedule_id, consent_id, "
+            "message_kind, scheduled_for, status, attempts, dry_run, created_at, updated_at) VALUES "
+            "(:id, :key, :pref, :penc, :sid, :cid, :kind, :at, 'PENDING', 0, :dry, :now, :now) "
+            "ON CONFLICT (dispatch_key) DO NOTHING"
+        ),
+        {
+            "id": new_id("wad"),
+            "key": key,
+            "pref": sched["patient_ref"],
+            "penc": selection["patient_id_enc"],
+            "sid": sched["schedule_id"],
+            "cid": consent_id,
+            "kind": kind,
+            "at": iso(at),
+            "dry": False,
+            "now": iso(now),
+        },
+    )
+
+
+def _in_window(sched: Dict[str, Any], occ: datetime, start: time, end: time) -> bool:
+    local = occ.astimezone(tz_offset(sched["timezone"])).time()
+    return start <= local <= end
+
+
 def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta) -> None:
+    settings = _settings()
+    w_start, w_end = _window(settings)
     scheds = _rows(conn.execute(text("SELECT * FROM wa_care_schedules WHERE status='ACTIVE'")))
     for sched in scheds:
-        occs = _occurrences(sched, now - grace, now + lookahead)
+        # Janela revalidada aqui também (configuração pode ter mudado depois da agenda).
+        occs = [o for o in _occurrences(sched, now - grace, now + lookahead) if _in_window(sched, o, w_start, w_end)]
         if not occs:
             continue
-        elig, _ = _schedule_eligibility(conn, sched, now)
-        if not elig.ok:
+        elig, selection = _schedule_eligibility(conn, sched, now)
+        if not elig.ok or not selection:
             continue
-        for consent in _consents_for(conn, sched["patient_id"], elig.scope):
+        for consent in _consents_for(conn, sched["patient_ref"], elig.scope):
+            state = _welcome_state(conn, consent["consent_id"])
+            if state == "needed":
+                first = occs[0]
+                local_day = first.astimezone(tz_offset(sched["timezone"])).date().isoformat()
+                key = "wa1." + hashlib.sha256(f"WELCOME|{consent['consent_id']}|{local_day}".encode("utf-8")).hexdigest()
+                _insert_dispatch(
+                    conn, key=key, sched=sched, selection=selection, consent_id=consent["consent_id"],
+                    kind="WELCOME", at=first, now=now,
+                )
+                continue
+            if state != "done":
+                continue
             for occ in occs:
-                conn.execute(
-                    text(
-                        "INSERT INTO wa_care_dispatches (dispatch_id, dispatch_key, patient_id, schedule_id, consent_id, "
-                        "message_kind, scheduled_for, status, attempts, dry_run, created_at, updated_at) VALUES "
-                        "(:id, :key, :pid, :sid, :cid, :kind, :at, 'PENDING', 0, :dry, :now, :now) "
-                        "ON CONFLICT (dispatch_key) DO NOTHING"
-                    ),
-                    {
-                        "id": new_id("wad"),
-                        "key": dispatch_key(sched["schedule_id"], occ, consent["consent_id"]),
-                        "pid": sched["patient_id"],
-                        "sid": sched["schedule_id"],
-                        "cid": consent["consent_id"],
-                        "kind": elig.message_kind,
-                        "at": iso(occ),
-                        "dry": False,
-                        "now": iso(now),
-                    },
+                _insert_dispatch(
+                    conn,
+                    key=dispatch_key(sched["schedule_id"], occ, consent["consent_id"]),
+                    sched=sched,
+                    selection=selection,
+                    consent_id=consent["consent_id"],
+                    kind=elig.message_kind,
+                    at=occ,
+                    now=now,
                 )
 
 
@@ -1275,11 +1454,16 @@ def collect_due(
     *,
     now: Optional[datetime] = None,
     claim: bool = True,
+    dry_run: bool = False,
     limit: int = 50,
     patient_filter: Optional[Callable[[str], bool]] = None,
     engine: Optional[Engine] = None,
 ) -> List[Dict[str, Any]]:
-    """Gera (idempotente) e devolve os lembretes devidos, revalidando cada um."""
+    """Gera (idempotente) e devolve os lembretes devidos, revalidando cada um.
+
+    ``dry_run=True``: monta a mensagem, marca o envio como DRY_RUN (terminal) e
+    mascara o telefone. Nada pode ser enviado a partir de um item dry-run.
+    """
     engine = require_schema(engine)
     settings = _settings()
     now = now or utcnow()
@@ -1291,15 +1475,18 @@ def collect_due(
         _expire(conn, now, grace)
         _materialize(conn, now, grace, lookahead)
         pending = _rows(conn.execute(text("SELECT * FROM wa_care_dispatches WHERE status='PENDING'")))
-        priorities: Dict[str, int] = {}
+        priorities: Dict[str, Tuple[int, int]] = {}
         candidates = []
         for d in pending:
             if parse_ts(d["scheduled_for"]) > now + lookahead:
                 continue
-            if patient_filter and not patient_filter(d["patient_id"]):
+            if patient_filter and not patient_filter(_pid(d)):
                 continue
-            sel = _active_selection(conn, d["patient_id"])
-            priorities[d["dispatch_id"]] = 0 if (sel and sel["priority"] == "POST_DISCHARGE") else 1
+            sel = _active_selection(conn, d["patient_ref"])
+            priorities[d["dispatch_id"]] = (
+                0 if (sel and sel["priority"] == "POST_DISCHARGE") else 1,
+                0 if d["message_kind"] == "WELCOME" else 1,
+            )
             candidates.append(d)
         candidates.sort(key=lambda d: (priorities[d["dispatch_id"]], str(parse_ts(d["scheduled_for"])), d["dispatch_id"]))
         for d in candidates:
@@ -1314,14 +1501,30 @@ def collect_due(
             if reasons:
                 _cancel_open_dispatches(conn, "dispatch_id=:id", {"id": d["dispatch_id"]}, "revalidation_failed:" + "; ".join(reasons)[:400])
                 continue
+            is_welcome = d["message_kind"] == "WELCOME"
+            kind = "WELCOME" if is_welcome else elig.message_kind
+            content = None if is_welcome else elig.content
+            event_when = None if is_welcome else elig.event_when
+            content_version = "welcome:v1" if is_welcome else elig.content_version
+            reply_options = [] if is_welcome else elig.reply_options
             phone = _open(consent["recipient_phone_enc"], f"wa_care_consents.recipient_phone:{consent['consent_id']}")
             name = _open(consent["authorized_patient_name_enc"], f"wa_care_consents.authorized_name:{consent['consent_id']}")
-            message = render_message(
-                elig.message_kind, consent["recipient_role"], content=elig.content, name=name, event_when=elig.event_when
-            )
+            message = render_message(kind, consent["recipient_role"], content=content, name=name, event_when=event_when)
+            template = meta_template(kind, consent["recipient_role"], content=content, name=name, event_when=event_when)
             token = None
             lease_until = None
-            if claim:
+            if dry_run:
+                result = conn.execute(
+                    text(
+                        "UPDATE wa_care_dispatches SET status='DRY_RUN', dry_run=:t, status_reason='dry_run_no_provider_call', "
+                        "attempts=attempts+1, content_version=:cv, template_version=:tv, updated_at=:now "
+                        "WHERE dispatch_id=:id AND status='PENDING'"
+                    ),
+                    {"t": True, "cv": content_version, "tv": TEMPLATE_VERSION, "now": iso(now), "id": d["dispatch_id"]},
+                )
+                if (result.rowcount or 0) != 1:
+                    continue
+            elif claim:
                 token = uuid.uuid4().hex
                 lease_until = now + lease
                 result = conn.execute(
@@ -1333,7 +1536,7 @@ def collect_due(
                     {
                         "tok": token,
                         "lease": iso(lease_until),
-                        "cv": elig.content_version,
+                        "cv": content_version,
                         "tv": TEMPLATE_VERSION,
                         "now": iso(now),
                         "id": d["dispatch_id"],
@@ -1347,19 +1550,21 @@ def collect_due(
                     "idempotency_key": d["dispatch_key"],
                     "claim_token": token,
                     "lease_until": iso(lease_until),
-                    "patient_id": d["patient_id"],
+                    "dry_run": bool(dry_run),
+                    "patient_id": _pid(d),
                     "priority": selection["priority"] if selection else "STANDARD",
-                    "message_kind": elig.message_kind,
+                    "message_kind": kind,
                     "scheduled_for": iso(parse_ts(d["scheduled_for"])),
                     "recipient": {
                         "consent_id": consent["consent_id"],
                         "role": consent["recipient_role"],
-                        "phone_e164": phone,
+                        "phone_e164": _mask_phone(phone) if dry_run else phone,
                     },
                     "message_text": message,
-                    "reply_options": elig.reply_options,
+                    "meta_template": template,
+                    "reply_options": reply_options,
                     "template_version": TEMPLATE_VERSION,
-                    "content_version": elig.content_version,
+                    "content_version": content_version,
                 }
             )
     return items
@@ -1368,16 +1573,17 @@ def collect_due(
 # --------------------------------------------------------------------------- receipts
 
 
-def _open_review(conn, *, patient_id: str, reason: str, dispatch_id: Optional[str], report_id: Optional[str], paused: bool) -> str:
+def _open_review(conn, *, patient_ref: str, patient_id_enc: str, reason: str, dispatch_id: Optional[str], report_id: Optional[str], paused: bool) -> str:
     rid = new_id("rev")
     conn.execute(
         text(
-            "INSERT INTO wa_care_review_items (review_id, patient_id, dispatch_id, report_id, reason_code, status, "
-            "routine_paused, created_at) VALUES (:id, :pid, :did, :rep, :reason, 'OPEN', :paused, :now)"
+            "INSERT INTO wa_care_review_items (review_id, patient_ref, patient_id_enc, dispatch_id, report_id, reason_code, "
+            "status, routine_paused, created_at) VALUES (:id, :pid, :penc, :did, :rep, :reason, 'OPEN', :paused, :now)"
         ),
         {
             "id": rid,
-            "pid": patient_id,
+            "pid": patient_ref,
+            "penc": patient_id_enc,
             "did": dispatch_id,
             "rep": report_id,
             "reason": reason,
@@ -1390,7 +1596,7 @@ def _open_review(conn, *, patient_id: str, reason: str, dispatch_id: Optional[st
 
 def _get_dispatch(conn, dispatch_id: str, patient_filter: Optional[Callable[[str], bool]]) -> Dict[str, Any]:
     row = _row(conn.execute(text("SELECT * FROM wa_care_dispatches WHERE dispatch_id=:id"), {"id": dispatch_id}))
-    if not row or (patient_filter and not patient_filter(row["patient_id"])):
+    if not row or (patient_filter and not patient_filter(_pid(row))):
         raise CareNotFound("Envio não encontrado.")
     return row
 
@@ -1437,7 +1643,7 @@ def report_status(
                 if status in {"SENT", "DELIVERED", "READ"}:
                     review_id = _open_review(
                         conn,
-                        patient_id=d["patient_id"],
+                        patient_ref=d["patient_ref"], patient_id_enc=d["patient_id_enc"],
                         reason="SENT_AFTER_INVALIDATION",
                         dispatch_id=dispatch_id,
                         report_id=None,
@@ -1448,7 +1654,7 @@ def report_status(
                     new_status, applied = "FAILED", True
                     review_id = _open_review(
                         conn,
-                        patient_id=d["patient_id"],
+                        patient_ref=d["patient_ref"], patient_id_enc=d["patient_id_enc"],
                         reason="DELIVERY_FAILED",
                         dispatch_id=dispatch_id,
                         report_id=None,
@@ -1498,8 +1704,12 @@ def record_report(
     engine = require_schema(engine)
     dispatch_id = (data.get("dispatch_id") or "").strip()
     code = data.get("report_code")
+    keyword = normalize_keyword(data.get("keyword"))
+    if keyword in OPT_OUT_KEYWORDS:
+        # "SAIR" vale sempre, mesmo que o botão/código venha diferente.
+        code = "OPT_OUT"
     if code not in REPORT_CODES:
-        raise CareValidationError("report_code inválido.")
+        raise CareValidationError("report_code inválido (ou envie keyword=SAIR para opt-out).")
     event_id = (data.get("provider_event_id") or "").strip()
     if not _ID_RE.fullmatch(event_id):
         raise CareValidationError("provider_event_id é obrigatório (idempotência).")
@@ -1518,7 +1728,7 @@ def record_report(
             report_id = new_id("rep")
             conn.execute(
                 text(
-                    "INSERT INTO wa_care_reports (report_id, provider_event_id, dispatch_id, patient_id, report_code, "
+                    "INSERT INTO wa_care_reports (report_id, provider_event_id, dispatch_id, patient_ref, report_code, "
                     "declared_respondent_role, identity_verified, occurred_at, received_at) VALUES (:id, :eid, :did, :pid, "
                     ":code, :role, :verified, :oc, :now)"
                 ),
@@ -1526,7 +1736,7 @@ def record_report(
                     "id": report_id,
                     "eid": event_id,
                     "did": dispatch_id,
-                    "pid": d["patient_id"],
+                    "pid": d["patient_ref"],
                     "code": code,
                     "role": declared_role,
                     # "Sou o paciente" não prova identidade.
@@ -1541,7 +1751,7 @@ def record_report(
                 paused = code in PAUSE_CODES | SUSPEND_CODES | REVOKE_CODES
                 review_id = _open_review(
                     conn,
-                    patient_id=d["patient_id"],
+                    patient_ref=d["patient_ref"], patient_id_enc=d["patient_id_enc"],
                     reason=f"REPORT_{code}",
                     dispatch_id=dispatch_id,
                     report_id=report_id,
@@ -1567,9 +1777,11 @@ def record_report(
         # Nada é concluído por relato: item/plano/visita/transição seguem iguais.
         "completes_care_item": False,
         "decision": "HUMAN_REVIEW" if review_id else "RECORDED",
+        "urgent": code in URGENT_REPORT_CODES,
+        "report_code": code,
+        # Texto curto aprovado para o SM Click responder (sem conduta clínica).
+        "suggested_reply_text": REPLY_TEXTS.get(code),
     }
-    if code == "DOUBT":
-        out["suggested_reply_text"] = DOUBT_REPLY_TEXT
     return out
 
 
@@ -1581,16 +1793,23 @@ def list_review_items(status: str = "OPEN", patient_id: Optional[str] = None, en
     sql = "SELECT * FROM wa_care_review_items WHERE status=:st"
     params: Dict[str, Any] = {"st": status}
     if patient_id:
-        sql += " AND patient_id=:pid"
-        params["pid"] = patient_id
+        sql += " AND patient_ref=:pid"
+        params["pid"] = patient_ref(patient_id)
     sql += " ORDER BY created_at"
     with engine.connect() as conn:
         rows = _rows(conn.execute(text(sql), params))
+    out = []
     for r in rows:
-        r["routine_paused"] = bool(r["routine_paused"])
+        item = {k: v for k, v in r.items() if k not in {"patient_ref", "patient_id_enc"}}
+        item["patient_id"] = _pid(r)
+        item["routine_paused"] = bool(r["routine_paused"])
+        item["urgent"] = r["reason_code"] in {f"REPORT_{c}" for c in URGENT_REPORT_CODES}
         for k in ("created_at", "resolved_at"):
-            r[k] = iso(parse_ts(r[k])) if r.get(k) else None
-    return rows
+            item[k] = iso(parse_ts(r[k])) if r.get(k) else None
+        out.append(item)
+    # Urgentes (mal-estar / pedido humano) primeiro na fila da enfermeira.
+    out.sort(key=lambda i: (not i["urgent"], i["created_at"] or ""))
+    return out
 
 
 def resolve_review_item(review_id: str, data: Dict[str, Any], engine: Optional[Engine] = None) -> Dict[str, Any]:
@@ -1636,9 +1855,9 @@ def list_dispatches(patient_id: str, engine: Optional[Engine] = None) -> List[Di
                 text(
                     "SELECT dispatch_id, schedule_id, consent_id, message_kind, scheduled_for, status, status_reason, "
                     "attempts, provider_message_id, dry_run, template_version, content_version FROM wa_care_dispatches "
-                    "WHERE patient_id=:pid ORDER BY scheduled_for DESC"
+                    "WHERE patient_ref=:pid ORDER BY scheduled_for DESC"
                 ),
-                {"pid": patient_id},
+                {"pid": patient_ref(patient_id)},
             )
         )
     for r in rows:
@@ -1686,7 +1905,7 @@ def mark_uncertain(dispatch_id: str, reason: str, engine: Optional[Engine] = Non
     with engine.begin() as conn:
         d = _get_dispatch(conn, dispatch_id, None)
         _open_review(
-            conn, patient_id=d["patient_id"], reason="DELIVERY_UNCERTAIN", dispatch_id=dispatch_id, report_id=None, paused=False
+            conn, patient_ref=d["patient_ref"], patient_id_enc=d["patient_id_enc"], reason="DELIVERY_UNCERTAIN", dispatch_id=dispatch_id, report_id=None, paused=False
         )
         conn.execute(
             text(
@@ -1695,3 +1914,76 @@ def mark_uncertain(dispatch_id: str, reason: str, engine: Optional[Engine] = Non
             ),
             {"r": reason[:200], "now": iso(utcnow()), "id": dispatch_id},
         )
+
+
+# --------------------------------------------------------------------------- retention
+
+
+def purge_expired(*, now: Optional[datetime] = None, apply: bool = False, engine: Optional[Engine] = None) -> Dict[str, int]:
+    """Retenção mínima. ``apply=False`` só conta (padrão).
+
+    - log de envios, recibos e relatos: 90 dias após o horário programado/recebimento;
+    - itens de revisão resolvidos: 90 dias após a resolução (abertos nunca saem);
+    - telefone e nome de consentimento revogado/suspenso: apagados após 30 dias.
+      O registro do consentimento (quem, quando, evidência, revogação) fica como
+      prova (LGPD art. 8º §2º) enquanto o plano existir.
+    Planos, itens, medicações e agendas seguem o ciclo do plano na Web.
+    """
+    engine = require_schema(engine)
+    now = now or utcnow()
+    cutoff = iso(now - timedelta(days=RETENTION_DAYS_OPERATIONAL))
+    phone_cutoff = now - timedelta(days=RETENTION_DAYS_PHONE_AFTER_REVOCATION)
+    counts = {"review_items": 0, "reports": 0, "dispatch_events": 0, "dispatches": 0, "consent_contacts": 0}
+    with engine.begin() as conn:
+        resolved = [
+            r["review_id"]
+            for r in _rows(conn.execute(text("SELECT review_id, resolved_at FROM wa_care_review_items WHERE status='RESOLVED'")))
+            if r["resolved_at"] and iso(parse_ts(r["resolved_at"])) < cutoff
+        ]
+        old_dispatches = [
+            r["dispatch_id"]
+            for r in _rows(
+                conn.execute(text("SELECT dispatch_id, scheduled_for, status FROM wa_care_dispatches"))
+            )
+            if r["status"] not in {"PENDING", "CLAIMED"} and iso(parse_ts(r["scheduled_for"])) < cutoff
+        ]
+        if apply:
+            for rid in resolved:
+                conn.execute(text("DELETE FROM wa_care_review_items WHERE review_id=:id"), {"id": rid})
+        counts["review_items"] = len(resolved)
+        for did in old_dispatches:
+            refs = {
+                r["review_id"]
+                for r in _rows(conn.execute(text("SELECT review_id FROM wa_care_review_items WHERE dispatch_id=:d"), {"d": did}))
+            }
+            if refs - set(resolved):
+                continue
+            reports = conn.execute(text("SELECT COUNT(*) FROM wa_care_reports WHERE dispatch_id=:d"), {"d": did}).scalar() or 0
+            events = conn.execute(text("SELECT COUNT(*) FROM wa_care_dispatch_events WHERE dispatch_id=:d"), {"d": did}).scalar() or 0
+            if apply:
+                conn.execute(text("DELETE FROM wa_care_reports WHERE dispatch_id=:d"), {"d": did})
+                conn.execute(text("DELETE FROM wa_care_dispatch_events WHERE dispatch_id=:d"), {"d": did})
+                conn.execute(text("DELETE FROM wa_care_dispatches WHERE dispatch_id=:d"), {"d": did})
+            counts["reports"] += int(reports)
+            counts["dispatch_events"] += int(events)
+            counts["dispatches"] += 1
+        for c in _rows(
+            conn.execute(
+                text(
+                    "SELECT consent_id, updated_at, recipient_phone_enc FROM wa_care_consents "
+                    "WHERE status IN ('REVOKED','SUSPENDED')"
+                )
+            )
+        ):
+            if c["recipient_phone_enc"] == "REMOVIDO" or parse_ts(c["updated_at"]) >= phone_cutoff:
+                continue
+            if apply:
+                conn.execute(
+                    text(
+                        "UPDATE wa_care_consents SET recipient_phone_enc='REMOVIDO', recipient_phone_index=NULL, "
+                        "authorized_patient_name_enc=NULL WHERE consent_id=:id"
+                    ),
+                    {"id": c["consent_id"]},
+                )
+            counts["consent_contacts"] += 1
+    return {**counts, "applied": apply}

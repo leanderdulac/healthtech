@@ -56,8 +56,8 @@ class Settings(BaseSettings):
     history_max_per_patient: int = 100
 
     # WhatsApp — planos de cuidado e lembretes de medicação (SM Click).
-    # Tudo desligado por padrão. Ligar exige migração 007 aplicada, textos
-    # aprovados e decisão do Leandro/Rafael. Ver docs/integrations/WHATSAPP_CARE_PLAN_SMCLICK.md
+    # Tudo desligado por padrão. Ligar exige migração 008 aplicada, textos
+    # aprovados (decisões Next2U 10/12/2026). Ver docs/integrations/WHATSAPP_CARE_PLAN_SMCLICK.md
     whatsapp_care_plan_enabled: bool = False
     # pull = SM Click busca os devidos; push = o Core chama o SM Click (adaptador).
     whatsapp_care_plan_mode: str = "pull"

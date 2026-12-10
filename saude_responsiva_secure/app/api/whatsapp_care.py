@@ -73,7 +73,7 @@ class ItemIn(BaseModel):
     care_type: str
     status: str
     catalog_ref: Optional[str] = Field(default=None, max_length=64)
-    patient_content: Optional[str] = Field(default=None, max_length=700)
+    patient_content: Optional[str] = Field(default=None, max_length=300)
     content_approved_by: Optional[str] = Field(default=None, max_length=128)
     official_event_id: Optional[str] = Field(default=None, max_length=128)
     event_confirmed_at: Optional[str] = None
@@ -82,7 +82,7 @@ class ItemIn(BaseModel):
 
 class MedicationIn(BaseModel):
     official_orientation_ref: str = Field(..., max_length=128)
-    instruction_text: Optional[str] = Field(default=None, max_length=500)
+    instruction_text: Optional[str] = Field(default=None, max_length=200)
     as_needed: bool = False
     source: str = Field(..., max_length=64)
     reconciled_by: Optional[str] = Field(default=None, max_length=128)
@@ -139,7 +139,9 @@ class StatusIn(BaseModel):
 class ReportIn(BaseModel):
     dispatch_id: str = Field(..., max_length=128)
     provider_event_id: str = Field(..., max_length=128)
-    report_code: str
+    report_code: Optional[str] = None
+    # Palavra digitada pelo paciente só para opt-out (SAIR/PARAR/STOP). Não é gravada.
+    keyword: Optional[str] = Field(default=None, max_length=32)
     declared_respondent_role: Optional[str] = None
     occurred_at: Optional[str] = None
 
@@ -258,8 +260,15 @@ def due(
     reason = push.gate_reason(settings, require_mode="pull")
     if reason:
         raise HTTPException(status_code=503, detail=reason)
-    items = _call(care.collect_due, claim=claim, limit=limit, patient_filter=_patient_filter(api_key, settings))
-    return {"ok": True, "items": items, "template_version": care.TEMPLATE_VERSION}
+    dry_run = bool(settings.whatsapp_care_plan_dry_run)
+    items = _call(
+        care.collect_due,
+        claim=claim,
+        dry_run=dry_run,
+        limit=limit,
+        patient_filter=_patient_filter(api_key, settings),
+    )
+    return {"ok": True, "dry_run": dry_run, "items": items, "template_version": care.TEMPLATE_VERSION}
 
 
 @router.post("/dispatches/{dispatch_id}/status")
@@ -299,6 +308,12 @@ def channel_status(_api_key: str = Depends(require_scope("admin")), settings: Se
         "schema_ready": ready,
         "gate": push.gate_reason(settings) or "open",
     }
+
+
+@router.post("/retention/run")
+def retention_run(apply: bool = False, _api_key: str = Depends(require_scope("admin"))):
+    """Retenção mínima (90 dias). Sem ``apply=true`` só conta o que sairia."""
+    return {"ok": True, **_call(care.purge_expired, apply=apply)}
 
 
 @router.post("/push/run")
