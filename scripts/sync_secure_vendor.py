@@ -7,6 +7,9 @@ para `/app/src/`. Este script é a única forma de gerar essa cópia.
 Pacotes vendidos (mínimo para ingest + enumeração autorizada):
 
   clinical_intelligence — matriz de alertas no ingest
+  clinical_rag — RAG clínico (busca híbrida, citação, recusa). Desligado na
+        imagem (CLINICAL_RAG_ENABLED=false). Sem evaluation.py: o conjunto de
+        ouro não vai para a imagem.
   ops — timestamps (POST /wearables/ingest), patients_routes
         (GET /api/v1/patients), operational_patients (authz-before-pagination
         do gate #30), device_registry + live_devices (frota).
@@ -42,6 +45,14 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "next2u_promotion.py",
         "care_flows.py",
     ),
+    "clinical_rag": (
+        "text.py",
+        "embeddings.py",
+        "corpus.py",
+        "retrieval.py",
+        "faithfulness.py",
+        "engine.py",
+    ),
     "ops": (
         "timestamps.py",
         "operational_patients.py",
@@ -54,6 +65,14 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Dados vendidos para /app/data (o Dockerfile faz COPY _vendor_data/ /app/data/).
+# O corpus do RAG clínico é público/sintético; nenhum dado de paciente.
+DATA_DST_ROOT = ROOT / "saude_responsiva_secure" / "_vendor_data"
+VENDOR_DATA: dict[str, tuple[str, str]] = {
+    # destino (relativo a _vendor_data) → (diretório fonte relativo a ROOT, glob)
+    "clinical_rag/corpus": ("data/clinical_rag/corpus", "*.md"),
+}
+
 # Guard-rail: estes módulos existem no monorepo e NÃO devem ir para a imagem.
 OPS_EXCLUDED = (
     "live_watch_bridge.py",
@@ -63,13 +82,14 @@ VENDOR_ROOT_INIT = '''"""Subset de src.* embutido na imagem secure.
 
 Gerado por scripts/sync_secure_vendor.py — não edite à mão.
 
-Pacotes: clinical_intelligence (alertas) e ops (timestamps, patients,
+Pacotes: clinical_intelligence (alertas), clinical_rag (RAG, desligado por flag) e ops (timestamps, patients,
 operational_patients, device_registry, live_devices, device_detail, device_patient_overrides).
 Fonte da verdade: src/clinical_intelligence/ e src/ops/
 """
 '''
 
 VENDOR_PKG_INIT = {
+    "clinical_rag": (ROOT / "src" / "clinical_rag" / "__init__.py").read_text(encoding="utf-8"),
     "clinical_intelligence": '''"""Subset de clinical_intelligence embutido na imagem secure."""
 ''',
     "ops": '''"""Subset de src.ops embutido na imagem secure.
@@ -137,6 +157,19 @@ def _copy() -> int:
             shutil.copy2(src, dst_dir / name)
             copied += 1
         _prune_package(dst_dir, _allowed_names(pkg))
+    for dst_rel, (src_rel, pattern) in VENDOR_DATA.items():
+        src_dir, dst_dir = ROOT / src_rel, DATA_DST_ROOT / dst_rel
+        files = sorted(src_dir.glob(pattern))
+        if not files:
+            missing.append(f"{src_rel}/{pattern}")
+            continue
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for old in dst_dir.glob(pattern):
+            if old.name not in {f.name for f in files}:
+                old.unlink()
+        for f in files:
+            shutil.copy2(f, dst_dir / f.name)
+            copied += 1
     if missing:
         raise SystemExit(f"arquivos ausentes em {SRC_ROOT}: {missing}")
     return copied
@@ -166,6 +199,19 @@ def _check() -> int:
                 )
         for extra in _iter_extra_py(dst_dir, _allowed_names(pkg)):
             errors.append(f"arquivo extra no vendor (fora do manifest): {extra}")
+    for dst_rel, (src_rel, pattern) in VENDOR_DATA.items():
+        src_dir, dst_dir = ROOT / src_rel, DATA_DST_ROOT / dst_rel
+        src_files = {f.name: f for f in src_dir.glob(pattern)}
+        dst_files = {f.name: f for f in dst_dir.glob(pattern)} if dst_dir.is_dir() else {}
+        if not src_files:
+            errors.append(f"faltando fonte {src_dir}/{pattern}")
+        for name, f in src_files.items():
+            if name not in dst_files:
+                errors.append(f"faltando vendor {dst_dir / name}")
+            elif f.read_bytes() != dst_files[name].read_bytes():
+                errors.append(f"defasado: {dst_rel}/{name} (rode python scripts/sync_secure_vendor.py)")
+        for name in dst_files.keys() - src_files.keys():
+            errors.append(f"arquivo extra no vendor de dados: {dst_dir / name}")
     for name in OPS_EXCLUDED:
         leaked = _package_dst("ops") / name
         if leaked.is_file():

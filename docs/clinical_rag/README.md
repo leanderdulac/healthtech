@@ -5,9 +5,10 @@ híbrida com RAG Fusion; (3) fallback automático e escore de confiança com rec
 abaixo do limiar; (4) avaliação contínua de fidelidade e alucinação com conjunto
 de ouro sintético.
 
-Estado: **código e avaliação prontos, desligado**. Nada disso está na API de
-produção. As rotas existem na API secure, mas devolvem 404 até
-`CLINICAL_RAG_ENABLED=true`, e o pacote ainda não é vendido para a imagem.
+Estado: **código e avaliação prontos, desligado**. As rotas existem na API
+secure, mas devolvem 404 até `CLINICAL_RAG_ENABLED=true`. O pacote e o corpus
+entram na imagem secure no próximo deploy, com a flag desligada. A flag só liga
+depois da revisão clínica dos 9 documentos.
 
 ## Regras que o código garante
 
@@ -100,8 +101,12 @@ regressão, não generalização. O split `hard` é o número honesto de hoje.
    1,00 no split `hard`). Resta o inverso: 3 das 5 perguntas leigas respondíveis
    do `hard` são recusadas (recusa indevida 0,60). Recusar é o lado seguro, mas
    o vocabulário leigo precisa de mais sinônimos e de um embedder melhor.
-3. Vender `src/clinical_rag` e o corpus para a imagem secure
-   (`scripts/sync_secure_vendor.py` + `COPY` no Dockerfile).
+3. ~~Vender `src/clinical_rag` e o corpus para a imagem secure~~ — feito:
+   `scripts/sync_secure_vendor.py` grava `_vendor_src/clinical_rag` (sem
+   `evaluation.py`, então o conjunto de ouro não vai para a imagem) e
+   `_vendor_data/clinical_rag/corpus`; o Dockerfile copia para `/app/src` e
+   `/app/data`, fixa `CLINICAL_RAG_ENABLED=false` e falha o build se o RAG
+   vendido não carregar o corpus vendido.
 4. Papel de clínico revisor no Auth0 (hoje a rota exige escopo `admin`) e a
    fila de revisão no painel. A escolha de UI fica com o next2u-web (ADR-009);
    este PR não escolhe tecnologia de RAG no frontend.

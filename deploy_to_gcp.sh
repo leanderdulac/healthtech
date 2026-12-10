@@ -199,7 +199,7 @@ if [[ -n "$DATABASE_URL" ]]; then
   SQL_FLAG=(--add-cloudsql-instances "$CLOUDSQL_INSTANCE")
 fi
 if [[ "$APP_MODE" == "secure" ]]; then
-  echo "Sincronizando vendor clinical_intelligence + ops → ${SOURCE_DIR}/_vendor_src/"
+  echo "Sincronizando vendor clinical_intelligence + clinical_rag + ops → ${SOURCE_DIR}/_vendor_src/ e _vendor_data/"
   python3 scripts/sync_secure_vendor.py
   python3 scripts/sync_secure_vendor.py --check
   # Imagem enxuta a partir de saude_responsiva_secure/Dockerfile

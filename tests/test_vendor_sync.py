@@ -162,3 +162,93 @@ def test_vendored_list_patients_keeps_authz_before_pagination_signature():
     assert "allowed_patient_ids" in sig.parameters
     assert "fail_closed_without_constraint" in sig.parameters
     assert "require_defined_territory" in sig.parameters
+
+
+VENDORED_RAG = (
+    "text.py",
+    "embeddings.py",
+    "corpus.py",
+    "retrieval.py",
+    "faithfulness.py",
+    "engine.py",
+)
+
+_RAG_IMAGE_SMOKE = r"""
+import os
+
+os.environ["ENVIRONMENT"] = "production"
+os.environ["APP_MODE"] = "secure"
+os.environ["SECRET_SALT"] = "test-salt-not-for-production-use-32c"
+os.environ["ADMIN_API_KEY"] = "ht_admin_real_configured_secret_value_32"
+os.environ["READ_API_KEY"] = "ht_read_real_configured_secret_value"
+os.environ["INGEST_API_KEY"] = "ht_ingest_real_configured_secret_value"
+os.environ["ALLOWED_PATIENT_IDS"] = "*"
+os.environ["CLINICAL_RAG_ENABLED"] = "{flag}"
+
+import importlib.util
+assert importlib.util.find_spec("src.clinical_rag.evaluation") is None  # ouro não vai para a imagem
+
+from app.main import create_app
+from fastapi.testclient import TestClient
+
+c = TestClient(create_app())
+h = {{"X-API-Key": "ht_admin_real_configured_secret_value_32"}}
+r = c.post("/api/v1/clinical-rag/query", json={{"question": "Qual a frequência cardíaca normal em repouso?"}}, headers=h)
+if "{flag}" == "false":
+    assert r.status_code == 404, r.text
+else:
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "answered" and body["citations"] and body["requires_clinician_review"]
+print("rag-image-ok")
+"""
+
+
+def _image_layout(tmp_path: Path) -> Path:
+    """Mesmo layout do Dockerfile: _vendor_src → /app/src, _vendor_data → /app/data."""
+    app_root = tmp_path / "app"
+    shutil.copytree(VENDOR, app_root / "src")
+    shutil.copytree(SECURE_APP, app_root / "app")
+    shutil.copytree(ROOT / "saude_responsiva_secure" / "_vendor_data", app_root / "data")
+    return app_root
+
+
+def test_vendor_rag_manifest_is_minimal_and_has_corpus():
+    rag_dir = VENDOR / "clinical_rag"
+    assert {p.name for p in rag_dir.glob("*.py")} == set(VENDORED_RAG) | {"__init__.py"}
+    assert not (rag_dir / "evaluation.py").exists()
+    corpus = ROOT / "saude_responsiva_secure" / "_vendor_data" / "clinical_rag" / "corpus"
+    assert len(list(corpus.glob("*.md"))) >= 9
+
+
+def test_dockerfile_copies_vendored_rag_data_and_keeps_flag_off():
+    text = (ROOT / "saude_responsiva_secure" / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY --chown=appuser:appuser _vendor_data/ /app/data/" in text
+    assert "ENV CLINICAL_RAG_ENABLED=false" in text
+
+
+def _run_rag_smoke(tmp_path: Path, flag: str):
+    app_root = _image_layout(tmp_path)
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(app_root)
+    for k in ("DATABASE_URL", "OPERATIONAL_DATABASE_URL"):
+        env.pop(k, None)
+    return subprocess.run(
+        [sys.executable, "-c", _RAG_IMAGE_SMOKE.format(flag=flag)],
+        cwd=str(app_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_secure_image_layout_rag_is_404_when_flag_off(tmp_path):
+    result = _run_rag_smoke(tmp_path, "false")
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "rag-image-ok" in result.stdout
+
+
+def test_secure_image_layout_rag_answers_with_citation_when_flag_on(tmp_path):
+    result = _run_rag_smoke(tmp_path, "true")
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "rag-image-ok" in result.stdout
