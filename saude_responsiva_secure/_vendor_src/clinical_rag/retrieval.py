@@ -20,6 +20,7 @@ import numpy as np
 
 from .corpus import Chunk
 from .embeddings import Embedder
+from .lay import FILLERS, LAY_RULES
 from .text import content_terms, fold
 
 logger = logging.getLogger(__name__)
@@ -149,6 +150,15 @@ SYNONYMS = {
 }
 
 
+def lay_expansions(folded: str) -> list[str]:
+    """Termos técnicos das regras do dicionário leigo que casam com a pergunta."""
+    out = []
+    for pattern, expansion in LAY_RULES:
+        if expansion and re.search(pattern, folded):
+            out.append(expansion)
+    return out
+
+
 def deterministic_variants(question: str) -> list[str]:
     """Original, siglas expandidas, sinônimos e só palavras-chave."""
     q = question.strip()
@@ -159,48 +169,51 @@ def deterministic_variants(question: str) -> list[str]:
     if abbr:
         variants.append(q + " " + " ".join(abbr))
     syn = [v for k, v in SYNONYMS.items() if re.search(rf"\b{re.escape(k)}\b", folded)]
-    if syn:
-        variants.append(" ".join(syn + abbr))
+    lay = lay_expansions(folded)
+    if syn or lay:
+        variants.append(" ".join(syn + lay + abbr))
+    if lay:
+        variants.append(q + " " + " ".join(lay))
     kw = " ".join(dict.fromkeys(content_terms(q)))
     if kw and kw != folded:
         variants.append(kw)
     return list(dict.fromkeys(v for v in variants if v.strip()))
 
 
-# Palavras de conversa que não são conceito clínico: não entram na cobertura.
-CONVERSATIONAL_FILLERS = frozenset(
-    """
-    marcou mostrou mostra mostrando avisou acusou apontou deu fiquei fico ficou ficar fica
-    preocupar preocupo preocupado perigoso perigosa perigo significa significar dizer diz
-    parado parada sofa cadeira cama casa hoje agora ontem dia vez vezes coisa algo alguem
-    grave normal
-    """.split()
-)
-
-
 def concept_groups(question: str) -> list[set[str]]:
     """Conceitos-chave da pergunta: um grupo por termo de conteúdo.
 
-    Cada grupo traz o termo (com stem) e seus equivalentes: a expansão de sigla
-    e os sinônimos leigos disparados por ele (``fc`` ~ frequência cardíaca,
-    ``smartwatch`` ~ relógio). Número puro não é conceito (é valor) e fica fora.
+    Cada grupo traz o termo (com stem) e seus equivalentes: a expansão de sigla,
+    os sinônimos e as regras do dicionário leigo disparados por ele
+    (``fc`` ~ frequência cardíaca, ``zonza`` ~ tontura). Número puro e palavra de
+    conversa (``FILLERS``) não são conceito, a menos que uma regra do dicionário
+    os transforme em conceito (``em casa`` ~ monitorização residencial).
     """
     folded = fold(question)
     words = re.findall(r"[a-z0-9]+", folded)
     groups: dict[str, set[str]] = {}
     for w in words:
         terms = content_terms(w)
-        if not terms or terms[0][0].isdigit() or w in CONVERSATIONAL_FILLERS:
+        if not terms or terms[0][0].isdigit() or w in FILLERS:
             continue
         g = groups.setdefault(terms[0], {terms[0]})
         if w in ABBREVIATIONS:
             g.update(content_terms(ABBREVIATIONS[w]))
-    for key, expansion in SYNONYMS.items():
-        if re.search(rf"\b{re.escape(key)}\b", folded):
-            extra = set(content_terms(expansion))
-            for t in content_terms(key):
-                if t in groups:
+    rules = [(re.compile(rf"\b{re.escape(k)}\b"), v) for k, v in SYNONYMS.items()]
+    rules += [(re.compile(p), v) for p, v in LAY_RULES]
+    for rx, expansion in rules:
+        extra = set(content_terms(expansion))
+        for m in rx.finditer(folded):
+            matched = {t for t in content_terms(m.group(0)) if not t[0].isdigit()}
+            if not matched:
+                continue
+            hit = [t for t in matched if t in groups]
+            if hit:
+                for t in hit:
                     groups[t].update(extra)
+            elif extra:
+                key = sorted(matched)[0]
+                groups.setdefault(key, set(matched)).update(extra)
     return list(groups.values())
 
 

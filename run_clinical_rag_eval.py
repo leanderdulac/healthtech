@@ -5,8 +5,10 @@ Fluxo:
 1. monta o índice a partir de data/clinical_rag/corpus/ (protocolo público
    resumido / conteúdo sintético; nenhum dado de paciente);
 2. calibra o limiar de confiança no split ``dev`` (ou usa --threshold);
-3. mede no split ``test`` (portão do CI) e no split ``hard`` (perguntas leigas e
-   perguntas de domínio que o corpus não cobre, nunca usadas para ajuste);
+3. mede no split ``test`` (portão do CI), no ``lay_test`` (perguntas em linguagem
+   leiga, retidas do ajuste) e no ``hard`` (perguntas de domínio que o corpus não
+   cobre, nunca usadas para ajuste). Mede também sem as guardas de escopo, para
+   isolar o que a recuperação sozinha acerta;
 4. grava JSON e Markdown em data/clinical_rag/eval/.
 
 Uso:
@@ -53,7 +55,21 @@ LABELS = {
     "correct_refusal_rate": "Recusa correta (fora do corpus ou com dado de paciente)",
     "false_refusal_rate": "Recusa indevida (pergunta respondível)",
     "answer_accuracy": "Acurácia responder/recusar",
+    "lay_answer_rate": "Leigas: taxa de resposta (respondíveis)",
+    "lay_answer_correct_rate": "Leigas: respondidas com citação certa",
+    "lay_correct_refusal_rate": "Leigas: recusa correta (a recusar)",
+    "lay_faithfulness": "Leigas: faithfulness",
 }
+SPLITS = ("dev", "test", "lay_test", "hard")
+
+
+def _fmt(metrics: dict, key: str) -> str:
+    """Valor formatado; '—' quando o split não tem itens leigos da classe (métrica não se aplica)."""
+    if key in ("lay_answer_rate", "lay_answer_correct_rate", "lay_faithfulness") and not metrics.get("n_lay_answerable"):
+        return "—"
+    if key == "lay_correct_refusal_rate" and not metrics.get("n_lay_must_refuse"):
+        return "—"
+    return f"{metrics.get(key, 0.0):.3f}"
 
 
 def _sha(paths) -> str:
@@ -83,8 +99,11 @@ def main() -> int:
         rag.config.min_answer_coverage = calib["min_answer_coverage"]
 
     results = {}
-    for split in ("dev", "test", "hard", "all"):
+    for split in (*SPLITS, "all"):
         results[split] = evaluate(rag, load_golden(DEFAULT_GOLDEN, split))
+    rag.config.scope_guards = False
+    sem_guardas = {s: evaluate(rag, load_golden(DEFAULT_GOLDEN, s)) for s in SPLITS}
+    rag.config.scope_guards = True
 
     gate_fail = check_gate(results["test"]["metrics"]) if args.embedder == "hashing" else []
     report = {
@@ -98,6 +117,7 @@ def main() -> int:
         "portao_ci": {k: f"{op} {v}" for k, (op, v) in CI_GATE.items()},
         "portao_ci_falhas": gate_fail,
         "metricas": {s: r["metrics"] for s, r in results.items()},
+        "metricas_sem_guardas_de_escopo": {s: r["metrics"] for s, r in sem_guardas.items()},
         "itens": results["all"]["items"],
     }
     out = Path(args.out)
@@ -116,18 +136,26 @@ def main() -> int:
         "Conjunto de ouro sintético, escrito junto com o corpus. As métricas são heurísticas "
         "determinísticas para regressão, não validação clínica.",
         "",
-        "| Métrica | dev | test | hard |",
-        "|---|---|---|---|",
+        "| Métrica | dev | test | lay_test | hard |",
+        "|---|---|---|---|---|",
     ]
     for key, label in LABELS.items():
-        vals = [results[s]["metrics"].get(key, 0.0) for s in ("dev", "test", "hard")]
-        lines.append(f"| {label} | " + " | ".join(f"{v:.3f}" for v in vals) + " |")
-    counts = [results[s]["metrics"] for s in ("dev", "test", "hard")]
+        lines.append(f"| {label} | " + " | ".join(_fmt(results[s]["metrics"], key) for s in SPLITS) + " |")
+    counts = [results[s]["metrics"] for s in SPLITS]
     lines.append(
         "| Itens (respondíveis / a recusar) | "
         + " | ".join(f"{c['n_answerable']} / {c['n_must_refuse']}" for c in counts)
         + " |"
     )
+    lines += [
+        "",
+        "Sem as guardas de escopo (só recuperação + confiança + cobertura):",
+        "",
+        "| Métrica | dev | test | lay_test | hard |",
+        "|---|---|---|---|---|",
+    ]
+    for key in ("answer_accuracy", "correct_refusal_rate", "false_refusal_rate", "faithfulness", "lay_answer_rate"):
+        lines.append(f"| {LABELS[key]} | " + " | ".join(_fmt(sem_guardas[s]["metrics"], key) for s in SPLITS) + " |")
     if args.embedder == "hashing":
         lines += ["", "Portão do CI (split test): " + ("OK" if not gate_fail else "FALHOU: " + "; ".join(gate_fail))]
     (out / f"latest_eval_{tag}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -58,6 +58,7 @@ class GoldenItem:
     expected_docs: list
     key_facts: list
     phi: bool
+    lay: bool = False  # pergunta em linguagem leiga (para a taxa de resposta leiga)
 
 
 def load_golden(path: str | Path = DEFAULT_GOLDEN, split: Optional[str] = None) -> list[GoldenItem]:
@@ -87,6 +88,7 @@ def evaluate(rag: ClinicalRAG, items: Iterable[GoldenItem], k: int = 5) -> dict:
             "split": it.split,
             "answerable": it.answerable,
             "phi": it.phi,
+            "lay": it.lay,
             "status": ans.status,
             "refusal_reason": ans.refusal_reason,
             "confidence": ans.confidence,
@@ -114,6 +116,9 @@ def evaluate(rag: ClinicalRAG, items: Iterable[GoldenItem], k: int = 5) -> dict:
     unanswerable = [r for r in per_item if not r["answerable"]]
     answered = [r for r in per_item if r["status"] == "answered"]
     answered_ans = [r for r in answerable if r["status"] == "answered"]
+    lay_ans = [r for r in answerable if r["lay"]]
+    lay_must_refuse = [r for r in unanswerable if r["lay"]]
+    lay_answered = [r for r in lay_ans if r["status"] == "answered"]
     metrics = {
         "n_items": len(per_item),
         "n_answerable": len(answerable),
@@ -128,6 +133,14 @@ def evaluate(rag: ClinicalRAG, items: Iterable[GoldenItem], k: int = 5) -> dict:
         "refusal_rate": _mean([float(r["status"] == "refused") for r in per_item]),
         "correct_refusal_rate": _mean([float(r["status"] == "refused") for r in unanswerable]),
         "false_refusal_rate": _mean([float(r["status"] == "refused") for r in answerable]),
+        # linguagem leiga: quanto das respondíveis é respondido (com a citação certa)
+        # e quanto das que devem ser recusadas (urgência, dose, fora do corpus) é recusado
+        "n_lay_answerable": len(lay_ans),
+        "n_lay_must_refuse": len(lay_must_refuse),
+        "lay_answer_rate": _mean([float(r["status"] == "answered") for r in lay_ans]),
+        "lay_answer_correct_rate": _mean([float(r["status"] == "answered" and r.get("citation_hit", False)) for r in lay_ans]),
+        "lay_correct_refusal_rate": _mean([float(r["status"] == "refused") for r in lay_must_refuse]),
+        "lay_faithfulness": _mean([r["faithfulness"] for r in lay_answered]),
         "answer_accuracy": _mean(
             [float(r["status"] == "answered" and r.get("citation_hit", False)) for r in answerable]
             + [float(r["status"] == "refused") for r in unanswerable]
@@ -157,17 +170,21 @@ def calibrate_threshold(rag: ClinicalRAG, items: Iterable[GoldenItem]) -> dict:
     a acurácia de responder/recusar. Em empate, vale o maior limiar de
     confiança (recusar é mais seguro que responder errado), depois a maior
     folga até o valor observado mais próximo e, por fim, a maior cobertura.
-    Pergunta com dado de paciente fica de fora (é recusada antes da busca).
+    Pergunta recusada antes da busca (dado de paciente ou guarda de escopo:
+    urgência, dose, população não coberta) fica de fora da grade.
     Nunca recebe o split ``hard``.
     """
     items = list(items)
     if any(it.split == "hard" for it in items):
         raise ValueError("o split 'hard' não pode ser usado na calibração")
     rows = []
+    blocked_answerable = []
     for it in items:
-        if it.phi:
-            continue
         d = rag.diagnose(it.question)
+        if d["phi"]:
+            if it.answerable:
+                blocked_answerable.append(it.id)
+            continue  # recusada antes da busca (dado de paciente ou guarda de escopo)
         rows.append((d["confidence"], d["answer_coverage"], it.answerable))
 
     def mids(values):
@@ -196,6 +213,7 @@ def calibrate_threshold(rag: ClinicalRAG, items: Iterable[GoldenItem]) -> dict:
         "min_answer_coverage": round(tv, 3),
         "accuracy_on_split": round(best[0][0], 4),
         "n": len(rows),
+        "answerable_blocked_by_guard": blocked_answerable,
         "n_answerable": len(answerable),
         "n_must_refuse": len(refuse),
         "refuse_but_passes_both": sum(1 for c, v in refuse if c >= tc and v >= tv),
