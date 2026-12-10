@@ -47,7 +47,7 @@ check() {
   echo "Papel '$ROLE_NAME': ${ROLE_ID:-NÃO ENCONTRADO}   (vai em ACS_AUTH0_ROLE_ID)"
   echo "App M2M '$M2M_NAME': ${M2M_ID:+existe (${M2M_ID:0:6}…)}${M2M_ID:-não existe}"
   for s in "$SECRET_ID" "$SECRET_KEY"; do
-    n=$(gcloud secrets versions list "$s" "${G[@]}" --filter=state=enabled --format='value(name)' 2>/dev/null | wc -l | tr -d ' ')
+    n=$(gcloud secrets versions list "$s" "${G[@]}" --filter=state=enabled --format='value(name)' 2>/dev/null | wc -l | tr -d ' ' || true)
     echo "secret $s: $n versão(ões) ativa(s)"
   done
   echo "Conexões habilitadas para o app do tablet:"
@@ -109,7 +109,7 @@ exports.onExecutePreUserRegistration = async (event, api) => {
 };
 JS
 )
-    id=$(auth0 actions create --name "$ACTION_NAME" --trigger pre-user-registration --code "$code" --runtime node18 --json --no-input | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+    id=$(auth0 actions create --name "$ACTION_NAME" --trigger pre-user-registration --code "$code" --runtime node22 --json --no-input | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
     auth0 actions deploy "$id" --no-input >/dev/null
     # PATCH de bindings SUBSTITUI a lista: preserva as existentes e acrescenta a nova.
     auth0 api get actions/triggers/pre-user-registration/bindings --no-input | ID="$id" NAME="$ACTION_NAME" python3 -c '
