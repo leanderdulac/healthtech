@@ -49,6 +49,7 @@ Erros: 401 `ACS_BEARER_REQUIRED` / `ACS_TOKEN_INVALID`; 403 `ACS_ROLE_REQUIRED` 
 | POST | `/api/v1/acs/device-installations` | Vínculo VE30↔paciente com permissão `acs` (sem chave admin) |
 | GET | `/api/v1/acs/device-installations/{id}` | Confirmação da primeira leitura (`AWAITING_FIRST_READING` / `CONFIRMED`), sem sinais vitais |
 | PUT | `/api/v1/admin/acs/assignments` | Admin (`X-API-Key` com `admin`): define a lotação de um `sub` |
+| GET/POST | `/api/v1/admin/acs/invites…` | Admin: convites (cadastro por indicação), atrás de `ACS_INVITES_ENABLED`. Ver `docs/ACS_CONVITES.md` |
 
 Instalação: o ACS **não** toma um relógio já vinculado a outro paciente (409 `ACS_DEVICE_BOUND_TO_OTHER_PATIENT`); isso continua exigindo admin. O vínculo usa `device_patient_overrides` (mesmo mecanismo da ingestão).
 

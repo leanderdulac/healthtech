@@ -802,6 +802,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (userBox) userBox.hidden = !sessionUser;
         if (userEmail) userEmail.textContent = sessionUser ? `${sessionUser.email} (${sessionUser.role})` : "";
         if (loginBtn) loginBtn.hidden = !!sessionUser || authMode === "off";
+        const invitesLink = document.getElementById("link-acs-convites");
+        if (invitesLink) invitesLink.hidden = !(sessionUser && sessionUser.role === "admin");
         // Com login obrigatório a chave não passa mais pelo navegador.
         if (keyBox) keyBox.hidden = authMode === "required";
     }

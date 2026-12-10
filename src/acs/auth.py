@@ -130,6 +130,15 @@ def get_acs_principal(request: Request) -> AcsPrincipal:
     if not assignments:
         _audit_denied(actor_ref, "auth.no_assignment")
         raise _forbidden("ACS_ASSIGNMENT_REQUIRED")
+    from src.acs import invites
+
+    try:
+        denied = invites.login_gate(actor_ref)
+    except store.AcsError as exc:
+        raise HTTPException(status_code=exc.status, detail={"error_code": exc.code}) from exc
+    if denied:
+        _audit_denied(actor_ref, "auth." + denied.lower().removeprefix("acs_"))
+        raise _forbidden(denied)
     principal = AcsPrincipal(actor_ref=actor_ref, assignments=assignments)
     request.state.acs_actor_ref = actor_ref
     return principal

@@ -278,6 +278,11 @@ if enabled:
     assert me.status_code in (401, 403, 503), (me.status_code, me.text)
 else:
     assert me.status_code == 404, me.status_code
+invites_on = os.environ.get("ACS_INVITES_ENABLED") == "true"
+assert ("/api/v1/admin/acs/invites" in paths) is invites_on, sorted(paths)
+inv = client.get("/api/v1/admin/acs/invites")
+# Sem chave admin: nunca 200. Desligado: 404.
+assert inv.status_code == (401 if invites_on else 404), (inv.status_code, inv.text)
 assert "/api/v1/wearables/ingest" in paths
 print("secure-image-acs-ok", me.status_code)
 """
@@ -286,8 +291,8 @@ print("secure-image-acs-ok", me.status_code)
 import pytest
 
 
-@pytest.mark.parametrize("flag", ["true", "false"])
-def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag):
+@pytest.mark.parametrize("flag,invites_flag", [("true", "false"), ("false", "false"), ("true", "true")])
+def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag, invites_flag):
     app_root = tmp_path / "app"
     shutil.copytree(VENDOR, app_root / "src")
     shutil.copytree(SECURE_APP, app_root / "app")
@@ -298,6 +303,7 @@ def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag):
         AUTH_DISABLED="false",
         APP_MODE="secure",
         ACS_API_ENABLED=flag,
+        ACS_INVITES_ENABLED=invites_flag,
     )
     for name in ("ACS_AUTH0_DOMAIN", "ACS_AUTH0_AUDIENCE", "AUTH0_DOMAIN", "DATABASE_URL"):
         env.pop(name, None)
