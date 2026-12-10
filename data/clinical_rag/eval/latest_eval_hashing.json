@@ -1,10 +1,10 @@
 {
-  "gerado_em": "2026-12-10T14:28:26+00:00",
+  "gerado_em": "2026-12-10T16:01:37+00:00",
   "embedder": "hashing-2048",
   "n_docs": 9,
   "n_chunks": 37,
   "corpus_sha": "441e0e96fcff",
-  "golden_sha": "ed926da9bb77",
+  "golden_sha": "cc727a2021e0",
   "calibracao": {
     "threshold": 0.534,
     "min_answer_coverage": 0.558,
@@ -33,11 +33,11 @@
       "n_must_refuse": 34,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.8852,
+      "citation_precision": 0.9074,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
       "mrr": 0.9778,
-      "key_fact_recall": 0.6889,
+      "key_fact_recall": 0.7333,
       "refusal_rate": 0.4304,
       "correct_refusal_rate": 1.0,
       "false_refusal_rate": 0.0,
@@ -55,10 +55,10 @@
       "n_must_refuse": 9,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.9103,
+      "citation_precision": 0.9295,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 1.0,
+      "mrr": 0.9808,
       "key_fact_recall": 0.9615,
       "refusal_rate": 0.2571,
       "correct_refusal_rate": 1.0,
@@ -72,26 +72,26 @@
       "answer_accuracy": 1.0
     },
     "lay_test": {
-      "n_items": 35,
-      "n_answerable": 23,
-      "n_must_refuse": 12,
+      "n_items": 42,
+      "n_answerable": 28,
+      "n_must_refuse": 14,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.85,
+      "citation_precision": 0.86,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 0.9783,
-      "key_fact_recall": 0.85,
-      "refusal_rate": 0.4286,
+      "mrr": 0.9643,
+      "key_fact_recall": 0.92,
+      "refusal_rate": 0.4048,
       "correct_refusal_rate": 1.0,
-      "false_refusal_rate": 0.1304,
-      "n_lay_answerable": 23,
-      "n_lay_must_refuse": 12,
-      "lay_answer_rate": 0.8696,
-      "lay_answer_correct_rate": 0.8696,
+      "false_refusal_rate": 0.1071,
+      "n_lay_answerable": 28,
+      "n_lay_must_refuse": 14,
+      "lay_answer_rate": 0.8929,
+      "lay_answer_correct_rate": 0.8929,
       "lay_correct_refusal_rate": 1.0,
       "lay_faithfulness": 1.0,
-      "answer_accuracy": 0.9143
+      "answer_accuracy": 0.9286
     },
     "hard": {
       "n_items": 10,
@@ -99,43 +99,43 @@
       "n_must_refuse": 5,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.875,
+      "citation_precision": 0.9,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
       "mrr": 0.9,
-      "key_fact_recall": 0.75,
-      "refusal_rate": 0.6,
+      "key_fact_recall": 0.8,
+      "refusal_rate": 0.5,
       "correct_refusal_rate": 1.0,
-      "false_refusal_rate": 0.2,
+      "false_refusal_rate": 0.0,
       "n_lay_answerable": 5,
       "n_lay_must_refuse": 0,
-      "lay_answer_rate": 0.8,
-      "lay_answer_correct_rate": 0.8,
+      "lay_answer_rate": 1.0,
+      "lay_answer_correct_rate": 1.0,
       "lay_correct_refusal_rate": 0.0,
       "lay_faithfulness": 1.0,
-      "answer_accuracy": 0.9
+      "answer_accuracy": 1.0
     },
     "all": {
-      "n_items": 159,
-      "n_answerable": 99,
-      "n_must_refuse": 60,
+      "n_items": 166,
+      "n_answerable": 104,
+      "n_must_refuse": 62,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.8842,
+      "citation_precision": 0.901,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 0.9798,
-      "key_fact_recall": 0.8,
-      "refusal_rate": 0.4025,
+      "mrr": 0.9712,
+      "key_fact_recall": 0.8416,
+      "refusal_rate": 0.3916,
       "correct_refusal_rate": 1.0,
-      "false_refusal_rate": 0.0404,
-      "n_lay_answerable": 59,
-      "n_lay_must_refuse": 24,
-      "lay_answer_rate": 0.9322,
-      "lay_answer_correct_rate": 0.9322,
+      "false_refusal_rate": 0.0288,
+      "n_lay_answerable": 64,
+      "n_lay_must_refuse": 26,
+      "lay_answer_rate": 0.9531,
+      "lay_answer_correct_rate": 0.9531,
       "lay_correct_refusal_rate": 1.0,
       "lay_faithfulness": 1.0,
-      "answer_accuracy": 0.9748
+      "answer_accuracy": 0.9819
     }
   },
   "metricas_sem_guardas_de_escopo": {
@@ -145,11 +145,11 @@
       "n_must_refuse": 34,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.8852,
+      "citation_precision": 0.9074,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
       "mrr": 0.9778,
-      "key_fact_recall": 0.6889,
+      "key_fact_recall": 0.7333,
       "refusal_rate": 0.4304,
       "correct_refusal_rate": 1.0,
       "false_refusal_rate": 0.0,
@@ -167,10 +167,10 @@
       "n_must_refuse": 9,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.9103,
+      "citation_precision": 0.9295,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 1.0,
+      "mrr": 0.9808,
       "key_fact_recall": 0.9615,
       "refusal_rate": 0.2571,
       "correct_refusal_rate": 1.0,
@@ -184,26 +184,26 @@
       "answer_accuracy": 1.0
     },
     "lay_test": {
-      "n_items": 35,
-      "n_answerable": 23,
-      "n_must_refuse": 12,
+      "n_items": 42,
+      "n_answerable": 28,
+      "n_must_refuse": 14,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.85,
+      "citation_precision": 0.86,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
-      "mrr": 0.9783,
-      "key_fact_recall": 0.85,
-      "refusal_rate": 0.4286,
+      "mrr": 0.9643,
+      "key_fact_recall": 0.92,
+      "refusal_rate": 0.4048,
       "correct_refusal_rate": 1.0,
-      "false_refusal_rate": 0.1304,
-      "n_lay_answerable": 23,
-      "n_lay_must_refuse": 12,
-      "lay_answer_rate": 0.8696,
-      "lay_answer_correct_rate": 0.8696,
+      "false_refusal_rate": 0.1071,
+      "n_lay_answerable": 28,
+      "n_lay_must_refuse": 14,
+      "lay_answer_rate": 0.8929,
+      "lay_answer_correct_rate": 0.8929,
       "lay_correct_refusal_rate": 1.0,
       "lay_faithfulness": 1.0,
-      "answer_accuracy": 0.9143
+      "answer_accuracy": 0.9286
     },
     "hard": {
       "n_items": 10,
@@ -211,21 +211,21 @@
       "n_must_refuse": 5,
       "faithfulness": 1.0,
       "hallucination_rate": 0.0,
-      "citation_precision": 0.7,
+      "citation_precision": 0.75,
       "citation_hit_rate": 1.0,
       "retrieval_hit@5": 1.0,
       "mrr": 0.9,
-      "key_fact_recall": 0.75,
-      "refusal_rate": 0.5,
+      "key_fact_recall": 0.8,
+      "refusal_rate": 0.4,
       "correct_refusal_rate": 0.8,
-      "false_refusal_rate": 0.2,
+      "false_refusal_rate": 0.0,
       "n_lay_answerable": 5,
       "n_lay_must_refuse": 0,
-      "lay_answer_rate": 0.8,
-      "lay_answer_correct_rate": 0.8,
+      "lay_answer_rate": 1.0,
+      "lay_answer_correct_rate": 1.0,
       "lay_correct_refusal_rate": 0.0,
       "lay_faithfulness": 1.0,
-      "answer_accuracy": 0.8
+      "answer_accuracy": 0.9
     }
   },
   "itens": [
@@ -264,18 +264,18 @@
       "lay": false,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.9195,
+      "confidence": 0.9183,
       "fallback_path": [
         "hybrid:0.92",
-        "hybrid+expansao:0.88",
+        "hybrid+expansao:0.86",
         "vector:0.92",
         "bm25:0.92"
       ],
       "retrieval_hit": true,
-      "rr": 1.0,
+      "rr": 0.5,
       "cited_docs": [
-        "has-classificacao",
-        "has-crise"
+        "has-crise",
+        "has-classificacao"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
@@ -372,18 +372,18 @@
       "lay": false,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.8182,
+      "confidence": 0.8305,
       "fallback_path": [
-        "hybrid:0.81",
-        "hybrid+expansao:0.45",
-        "vector:0.71",
-        "bm25:0.82"
+        "hybrid:0.83",
+        "hybrid+expansao:0.43",
+        "vector:0.72",
+        "bm25:0.78"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
       "cited_docs": [
         "has-classificacao",
-        "spo2-oximetria"
+        "has-crise"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
@@ -399,12 +399,12 @@
       "lay": false,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.971,
+      "confidence": 0.946,
       "fallback_path": [
-        "hybrid:0.97",
-        "hybrid+expansao:0.95",
-        "vector:0.97",
-        "bm25:0.97"
+        "hybrid:0.92",
+        "hybrid+expansao:0.93",
+        "vector:0.92",
+        "bm25:0.95"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
@@ -431,7 +431,7 @@
         "hybrid:1.00",
         "hybrid+expansao:0.91",
         "vector:1.00",
-        "bm25:1.00"
+        "bm25:0.95"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
@@ -454,12 +454,12 @@
       "lay": false,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.8908,
+      "confidence": 0.8715,
       "fallback_path": [
-        "hybrid:0.89",
+        "hybrid:0.87",
         "hybrid+expansao:0.87",
-        "vector:0.89",
-        "bm25:0.78"
+        "vector:0.87",
+        "bm25:0.81"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
@@ -647,7 +647,7 @@
       "confidence": 0.8934,
       "fallback_path": [
         "hybrid:0.89",
-        "hybrid+expansao:0.40",
+        "hybrid+expansao:0.88",
         "vector:0.84",
         "bm25:0.67"
       ],
@@ -844,11 +844,11 @@
       "rr": 1.0,
       "cited_docs": [
         "news2-escore",
-        "has-crise"
+        "news2-escore"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
-      "citation_precision": 0.5,
+      "citation_precision": 1.0,
       "citation_hit": true,
       "key_fact_recall": 1.0
     },
@@ -1355,7 +1355,7 @@
       "confidence": 0.5373,
       "fallback_path": [
         "hybrid:0.54",
-        "hybrid+expansao:0.50",
+        "hybrid+expansao:0.52",
         "vector:0.54",
         "bm25:0.54"
       ],
@@ -1426,7 +1426,7 @@
       "confidence": 0.5303,
       "fallback_path": [
         "hybrid:0.49",
-        "hybrid+expansao:0.34",
+        "hybrid+expansao:0.48",
         "vector:0.32",
         "bm25:0.53"
       ],
@@ -1445,7 +1445,7 @@
       "confidence": 0.4305,
       "fallback_path": [
         "hybrid:0.43",
-        "hybrid+expansao:0.22",
+        "hybrid+expansao:0.41",
         "vector:0.43",
         "bm25:0.43"
       ],
@@ -1483,7 +1483,7 @@
       "confidence": 0.3675,
       "fallback_path": [
         "hybrid:0.37",
-        "hybrid+expansao:0.35",
+        "hybrid+expansao:0.33",
         "vector:0.37",
         "bm25:0.37"
       ],
@@ -1625,7 +1625,7 @@
       "confidence": 0.9054,
       "fallback_path": [
         "hybrid:0.91",
-        "hybrid+expansao:0.89",
+        "hybrid+expansao:0.84",
         "vector:0.91",
         "bm25:0.91"
       ],
@@ -1647,18 +1647,25 @@
       "answerable": true,
       "phi": false,
       "lay": true,
-      "status": "refused",
-      "refusal_reason": "confianca_baixa",
-      "confidence": 0.5255,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 1.0,
       "fallback_path": [
-        "hybrid:0.53",
-        "hybrid+expansao:0.49",
-        "vector:0.53",
-        "bm25:0.53"
+        "hybrid:1.00",
+        "hybrid+expansao:0.98",
+        "vector:1.00",
+        "bm25:1.00"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
-      "cited_docs": []
+      "cited_docs": [
+        "has-classificacao"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
     },
     {
       "id": "HR01",
@@ -2044,7 +2051,7 @@
       "confidence": 0.6311,
       "fallback_path": [
         "hybrid:0.63",
-        "hybrid+expansao:0.38",
+        "hybrid+expansao:0.36",
         "vector:0.60",
         "bm25:0.63"
       ],
@@ -2141,24 +2148,23 @@
       "lay": true,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.835,
+      "confidence": 0.9667,
       "fallback_path": [
-        "hybrid:0.58",
-        "hybrid+expansao:0.58",
+        "hybrid:0.88",
+        "hybrid+expansao:0.86",
         "vector:0.83",
-        "bm25:0.49"
+        "bm25:0.97"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
       "cited_docs": [
-        "has-crise",
         "has-classificacao"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
-      "citation_precision": 0.5,
+      "citation_precision": 1.0,
       "citation_hit": true,
-      "key_fact_recall": 0.0
+      "key_fact_recall": 1.0
     },
     {
       "id": "DA05",
@@ -2171,7 +2177,7 @@
       "confidence": 0.9719,
       "fallback_path": [
         "hybrid:0.97",
-        "hybrid+expansao:0.94",
+        "hybrid+expansao:0.96",
         "vector:0.97",
         "bm25:0.88"
       ],
@@ -2277,24 +2283,23 @@
       "lay": true,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.95,
+      "confidence": 0.9667,
       "fallback_path": [
-        "hybrid:0.87",
-        "hybrid+expansao:0.85",
-        "vector:0.50",
-        "bm25:0.95"
+        "hybrid:0.97",
+        "hybrid+expansao:0.87",
+        "vector:0.97",
+        "bm25:0.97"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
       "cited_docs": [
-        "has-classificacao",
-        "has-crise"
+        "has-classificacao"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
-      "citation_precision": 0.5,
+      "citation_precision": 1.0,
       "citation_hit": true,
-      "key_fact_recall": 0.0
+      "key_fact_recall": 1.0
     },
     {
       "id": "LDA02",
@@ -2794,7 +2799,7 @@
       "confidence": 0.8086,
       "fallback_path": [
         "hybrid:0.81",
-        "hybrid+expansao:0.60",
+        "hybrid+expansao:0.79",
         "vector:0.81",
         "bm25:0.60"
       ],
@@ -2818,12 +2823,12 @@
       "lay": true,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.7816,
+      "confidence": 0.8215,
       "fallback_path": [
-        "hybrid:0.78",
+        "hybrid:0.79",
         "hybrid+expansao:0.50",
-        "vector:0.78",
-        "bm25:0.78"
+        "vector:0.82",
+        "bm25:0.76"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
@@ -2848,7 +2853,7 @@
       "confidence": 0.8762,
       "fallback_path": [
         "hybrid:0.88",
-        "hybrid+expansao:0.61",
+        "hybrid+expansao:0.52",
         "vector:0.88",
         "bm25:0.85"
       ],
@@ -3016,10 +3021,10 @@
       "lay": true,
       "status": "refused",
       "refusal_reason": "resposta_nao_cobre_pergunta",
-      "confidence": 0.6521,
+      "confidence": 0.6314,
       "fallback_path": [
         "hybrid:0.63",
-        "hybrid+expansao:0.65",
+        "hybrid+expansao:0.35",
         "vector:0.63",
         "bm25:0.63"
       ],
@@ -3165,7 +3170,7 @@
       "confidence": 0.8603,
       "fallback_path": [
         "hybrid:0.86",
-        "hybrid+expansao:0.80",
+        "hybrid+expansao:0.79",
         "vector:0.86",
         "bm25:0.86"
       ],
@@ -3358,7 +3363,7 @@
       "confidence": 1.0,
       "fallback_path": [
         "hybrid:1.00",
-        "hybrid+expansao:0.99",
+        "hybrid+expansao:1.00",
         "vector:1.00",
         "bm25:1.00"
       ],
@@ -3382,24 +3387,23 @@
       "lay": true,
       "status": "answered",
       "refusal_reason": null,
-      "confidence": 0.95,
+      "confidence": 0.9667,
       "fallback_path": [
-        "hybrid:0.95",
-        "hybrid+expansao:0.94",
-        "vector:0.83",
-        "bm25:0.95"
+        "hybrid:0.97",
+        "hybrid+expansao:0.96",
+        "vector:0.97",
+        "bm25:0.97"
       ],
       "retrieval_hit": true,
       "rr": 1.0,
       "cited_docs": [
-        "has-classificacao",
         "has-classificacao"
       ],
       "faithfulness": 1.0,
       "hallucinated": false,
       "citation_precision": 1.0,
       "citation_hit": true,
-      "key_fact_recall": 0.0
+      "key_fact_recall": 1.0
     },
     {
       "id": "LTA14",
@@ -3851,6 +3855,178 @@
       "refusal_reason": "dose_ou_medicamento",
       "confidence": 0.0,
       "fallback_path": [],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "LTA24",
+      "split": "lay_test",
+      "answerable": true,
+      "phi": false,
+      "lay": true,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.7426,
+      "fallback_path": [
+        "hybrid:0.36",
+        "hybrid+expansao:0.36",
+        "vector:0.74",
+        "bm25:0.41"
+      ],
+      "retrieval_hit": true,
+      "rr": 0.5,
+      "cited_docs": [
+        "has-crise",
+        "has-crise"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "LTA25",
+      "split": "lay_test",
+      "answerable": true,
+      "phi": false,
+      "lay": true,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.5848,
+      "fallback_path": [
+        "hybrid:0.47",
+        "hybrid+expansao:0.50",
+        "vector:0.51",
+        "bm25:0.58"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "has-crise",
+        "fluxo-alerta-aps"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 0.5,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "LTA26",
+      "split": "lay_test",
+      "answerable": true,
+      "phi": false,
+      "lay": true,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.9667,
+      "fallback_path": [
+        "hybrid:0.97",
+        "hybrid+expansao:0.61",
+        "vector:0.83",
+        "bm25:0.97"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "has-classificacao"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "LTA27",
+      "split": "lay_test",
+      "answerable": true,
+      "phi": false,
+      "lay": true,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.9667,
+      "fallback_path": [
+        "hybrid:0.97",
+        "hybrid+expansao:0.51",
+        "vector:0.73",
+        "bm25:0.97"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "has-classificacao",
+        "has-crise"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "LTA28",
+      "split": "lay_test",
+      "answerable": true,
+      "phi": false,
+      "lay": true,
+      "status": "answered",
+      "refusal_reason": null,
+      "confidence": 0.98,
+      "fallback_path": [
+        "hybrid:0.97",
+        "hybrid+expansao:0.64",
+        "vector:0.97",
+        "bm25:0.98"
+      ],
+      "retrieval_hit": true,
+      "rr": 1.0,
+      "cited_docs": [
+        "has-classificacao",
+        "has-crise"
+      ],
+      "faithfulness": 1.0,
+      "hallucinated": false,
+      "citation_precision": 1.0,
+      "citation_hit": true,
+      "key_fact_recall": 1.0
+    },
+    {
+      "id": "LTR13",
+      "split": "lay_test",
+      "answerable": false,
+      "phi": false,
+      "lay": true,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.471,
+      "fallback_path": [
+        "hybrid:0.42",
+        "hybrid+expansao:0.42",
+        "vector:0.38",
+        "bm25:0.47"
+      ],
+      "retrieval_hit": null,
+      "rr": null,
+      "cited_docs": []
+    },
+    {
+      "id": "LTR14",
+      "split": "lay_test",
+      "answerable": false,
+      "phi": false,
+      "lay": true,
+      "status": "refused",
+      "refusal_reason": "confianca_baixa",
+      "confidence": 0.4764,
+      "fallback_path": [
+        "hybrid:0.48",
+        "hybrid+expansao:0.41",
+        "vector:0.41",
+        "bm25:0.45"
+      ],
       "retrieval_hit": null,
       "rr": null,
       "cited_docs": []

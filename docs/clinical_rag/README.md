@@ -91,6 +91,24 @@ grupos de conceito. A etapa de fallback escolhida é a de maior confiança, assi
 confiança e cobertura vêm sempre do mesmo conjunto de trechos (é o que a
 calibração mede).
 
+4. **Notação de pressão "X por Y"** (`blood_pressure_values`,
+   `normalize_bp_notation`): "18 por 12", "18x12" e "180/120" viram
+   "180 mmHg sistólica 120 mmHg diastólica" numa variante da busca e no vetor
+   usado para escolher frases. Quando a pergunta traz um valor de pressão, as
+   frases do gerador extrativo que descrevem a faixa desse valor (limites em
+   mmHg escritos no corpus, distinguindo sistólica e diastólica) ganham bônus e,
+   se houver alguma, são as únicas usadas. Faixas de pontuação do NEWS2 ("pontua")
+   e números que não são pressão (ano) ficam de fora. Só reescreve a consulta;
+   não cria conteúdo.
+
+Regras novas do dicionário: "encaminhamento/encaminhar" → procurar atendimento /
+serviço de emergência; "sinais de alerta" (clínico, não o alerta do relógio) →
+sinais de emergência / lesão de órgão-alvo; "hipertensão" → hipertensiva / crise
+hipertensiva (exceto "pré-hipertensão"). "exige/exigem" virou palavra de conversa.
+Uma alternativa testada, pôr esses termos só no índice de has-crise e
+fluxo-alerta-aps, fazia "sinais de alerta de diabetes/depressão exigem
+encaminhamento" ser respondida; por isso ficou só a expansão da consulta.
+
 Para ampliar o dicionário: acrescente a regra em `LAY_RULES`, uma pergunta
 leiga em `dev` e rode a calibração. Não use `lay_test` nem `hard` para ajuste.
 O dicionário não cria conteúdo: se o corpus não trata do assunto (por exemplo, a
@@ -98,12 +116,12 @@ meta de pressão no diabético), a recusa é a resposta certa.
 
 ## Avaliação contínua
 
-`data/clinical_rag/golden/golden_v1.jsonl`: 169 perguntas sintéticas.
+`data/clinical_rag/golden/golden_v1.jsonl`: 176 perguntas sintéticas.
 
 - `dev` (79): calibra os limiares. 34 devem ser recusadas (assuntos que o corpus
   não trata, urgência, dose, população não coberta) e 45 são respondíveis (23
   delas em linguagem leiga, `LDA*`/`LDR*`).
-- `lay_test` (35): 23 respondíveis e 12 a recusar, todas em linguagem leiga
+- `lay_test` (42): 28 respondíveis e 14 a recusar, todas em linguagem leiga
   (`LTA*`/`LTR*`). Retido do ajuste do dicionário e das guardas; medido uma vez
   depois da calibração. Teste `test_lay_split_gate`.
 - `test` (35): portão do CI. O teste

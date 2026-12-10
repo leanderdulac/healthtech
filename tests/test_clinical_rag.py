@@ -416,3 +416,60 @@ def test_lay_split_gate(rag):
 def test_hard_split_still_refuses_out_of_corpus(rag):
     m = evaluate(rag, load_golden(split="hard"))["metrics"]
     assert m["correct_refusal_rate"] >= 0.8 and m["faithfulness"] == 1.0
+
+
+# ------------------------------------ encaminhamento e notação de pressão
+
+
+def test_referral_question_about_hypertension_is_answered(rag):
+    ans = rag.answer("Quais sinais de alerta de hipertensão exigem encaminhamento?")
+    assert ans.status == "answered", (ans.refusal_reason, ans.confidence)
+    assert "has-crise" in {c["doc_id"] for c in ans.citations}
+    assert ans.review_status == "pendente_revisao_clinica"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Quais sinais de alerta de diabetes exigem encaminhamento?",
+        "Quais sinais de alerta de depressão exigem encaminhamento?",
+    ],
+)
+def test_referral_question_about_other_disease_stays_refused(rag, question):
+    ans = rag.answer(question)
+    assert ans.status == "refused" and ans.citations == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Minha pressão está 18 por 12", (180, 120)),
+        ("pressão 14 por 9", (140, 90)),
+        ("pressão 180x120", (180, 120)),
+        ("pressão 150/95", (150, 95)),
+        ("coração bate 110 por minuto", None),
+        ("2 por 1", None),
+    ],
+)
+def test_bp_notation_normalization(text, expected):
+    from src.clinical_rag.lay import blood_pressure_values
+
+    assert blood_pressure_values(text) == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Minha pressão está 18 por 12, é perigoso?",
+        "Pressão 18 por 12 é grave?",
+        "Minha pressão está 180x120, é perigoso?",
+    ],
+)
+def test_bp_value_question_cites_classification_first(rag, question):
+    ans = rag.answer(question)
+    assert ans.status == "answered", (ans.refusal_reason, ans.confidence)
+    docs = [c["doc_id"] for c in ans.citations]
+    assert docs[0] == "has-classificacao"
+    assert "hipotensao-ortostatica" not in docs
+    assert "estágio 3" in ans.answer
+    assert ans.faithfulness["hallucinated"] is False
