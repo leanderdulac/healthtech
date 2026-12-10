@@ -22,7 +22,7 @@ from src.acs.routes import include_acs_routes  # noqa: E402
 
 ERRORS = {
     "401": "Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)",
-    "403": "Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED, ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN)",
+    "403": "Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED, ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED, ACS_ACCESS_REVOKED)",
     "404": "Flag desligada, recurso inexistente ou fora do território (não confirma existência)",
     "503": "Auth/armazenamento indisponível ou não configurado",
 }

@@ -199,6 +199,13 @@ def _create_secure_app() -> FastAPI:
             logger.info("API do ACS montada (ACS_API_ENABLED=true).")
     except ImportError:
         logger.warning("API do ACS não carregada (src.acs indisponível).")
+    try:
+        from src.acs.invite_routes import include_acs_invite_routes
+
+        if include_acs_invite_routes(application):
+            logger.info("Convites de ACS montados (ACS_INVITES_ENABLED=true).")
+    except ImportError:
+        logger.warning("Convites de ACS não carregados (src.acs indisponível).")
 
     return application
 

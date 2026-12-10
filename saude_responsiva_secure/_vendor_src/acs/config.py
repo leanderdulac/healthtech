@@ -19,6 +19,36 @@ def acs_enabled() -> bool:
     return _env("ACS_API_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 
 
+def _flag(name: str) -> bool:
+    return _env(name, "false").lower() in {"1", "true", "yes", "on"}
+
+
+def invites_enabled() -> bool:
+    """Convites de ACS/enfermeira (cadastro por indicação). Desligado por padrão.
+
+    Liga as rotas admin `/api/v1/admin/acs/invites*` e o portão de convite no login
+    do ACS (expiração/revogação). Exige a migração 009 aplicada antes.
+    """
+    return _flag("ACS_INVITES_ENABLED")
+
+
+def invite_email_delivery() -> bool:
+    """Se true, o Auth0 manda o e-mail de definição de senha. Padrão: false (admin copia o link)."""
+    return _flag("ACS_INVITE_EMAIL_DELIVERY")
+
+
+INVITE_TTL_MIN_HOURS = 1
+INVITE_TTL_MAX_HOURS = 168  # 7 dias
+
+
+def invite_default_ttl_hours() -> int:
+    try:
+        value = int(_env("ACS_INVITE_TTL_HOURS", "72"))
+    except ValueError:
+        value = 72
+    return max(INVITE_TTL_MIN_HOURS, min(INVITE_TTL_MAX_HOURS, value))
+
+
 @dataclass(frozen=True)
 class AcsAuthConfig:
     domain: str

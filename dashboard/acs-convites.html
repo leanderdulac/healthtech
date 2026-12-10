@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Convites do tablet — Painel Next2U Saúde</title>
+    <link rel="icon" href="favicon.ico?v=20260930a" sizes="any">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons+Round">
+    <link rel="stylesheet" href="style.css?v=20261130a">
+    <style>
+        .convites-wrap { max-width: 1100px; margin: 0 auto; display: grid; gap: 20px; }
+        .convites-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; }
+        .convites-form label { display: grid; gap: 6px; font-size: 0.9rem; }
+        .convites-form input { padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.2); color: inherit; font: inherit; }
+        .convite-link { display: grid; gap: 8px; padding: 14px; border-radius: 10px; border: 1px solid #79DCE3; }
+        .convite-link code { word-break: break-all; user-select: all; }
+        .convites-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+        .convites-table th, .convites-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(255,255,255,.08); vertical-align: top; }
+        .st-PENDING { color: #f6c453; } .st-ACCEPTED { color: #6ee7a8; } .st-EXPIRED { color: #f59e0b; } .st-REVOKED { color: #f87171; }
+    </style>
+</head>
+<body>
+    <main class="app-container convites-wrap">
+        <header class="app-header">
+            <div class="header-logo">
+                <img class="brand-logo" src="next2u-saude-logo.png?v=20260929c" alt="Next2U Saúde">
+                <h1>Convites do tablet (ACS / enfermagem)</h1>
+            </div>
+            <a class="btn btn-secondary" href="/dashboard/index.html"><span class="material-icons-round">arrow_back</span> Voltar ao painel</a>
+        </header>
+
+        <p id="convites-blocked" class="feedback-text" role="alert" hidden></p>
+
+        <section class="card" id="convites-new" hidden aria-labelledby="novo-title">
+            <h2 id="novo-title"><span class="material-icons-round">person_add</span> Novo convite</h2>
+            <p class="section-desc">Só quem for convidado aqui consegue criar senha e entrar no tablet. O convite já grava a lotação (UBS e microárea). Nenhum e-mail ou WhatsApp é enviado: copie o link e entregue por um canal seguro.</p>
+            <form id="convite-form" class="convites-form" autocomplete="off">
+                <label>E-mail profissional<input name="email" type="email" required maxlength="254"></label>
+                <label>Nome<input name="display_name" required minlength="2" maxlength="120"></label>
+                <label>Município<input name="municipality_id" required pattern="[A-Za-z0-9._:-]{1,64}"></label>
+                <label>UBS<input name="ubs_id" required pattern="[A-Za-z0-9._:-]{1,64}"></label>
+                <label>Microárea<input name="microarea_id" required pattern="[A-Za-z0-9._:-]{1,64}"></label>
+                <label>Validade do link (horas)<input name="ttl_hours" type="number" min="1" max="168" value="72"></label>
+                <button class="btn btn-primary" type="submit"><span class="material-icons-round">send</span> Criar convite</button>
+            </form>
+            <p id="convite-feedback" class="feedback-text" role="status" hidden></p>
+            <div id="convite-link" class="convite-link" hidden>
+                <strong>Link de uso único para criar a senha (aparece só agora):</strong>
+                <code id="convite-link-text"></code>
+                <div class="btn-row">
+                    <button class="btn btn-secondary" type="button" id="btn-copy-link"><span class="material-icons-round">content_copy</span> Copiar link</button>
+                    <button class="btn btn-secondary" type="button" id="btn-hide-link"><span class="material-icons-round">visibility_off</span> Ocultar</button>
+                </div>
+                <small>Não mande por e-mail ou WhatsApp sem combinar antes. Se vencer ou se perder, use "Novo link".</small>
+            </div>
+        </section>
+
+        <section class="card" id="convites-list" hidden aria-labelledby="lista-title">
+            <h2 id="lista-title"><span class="material-icons-round">groups</span> Convites</h2>
+            <table class="convites-table">
+                <thead><tr><th>Nome</th><th>E-mail</th><th>Lotação</th><th>Situação</th><th>Validade</th><th>Ações</th></tr></thead>
+                <tbody id="convites-rows"></tbody>
+            </table>
+        </section>
+    </main>
+    <script src="acs-convites.js?v=20261210a"></script>
+</body>
+</html>

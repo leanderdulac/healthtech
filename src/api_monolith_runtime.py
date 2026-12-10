@@ -218,6 +218,9 @@ app.include_router(device_patient_overrides_router)
 from src.acs.routes import include_acs_routes  # noqa: E402
 
 include_acs_routes(app)  # só com ACS_API_ENABLED=true
+from src.acs.invite_routes import include_acs_invite_routes  # noqa: E402
+
+include_acs_invite_routes(app)  # só com ACS_INVITES_ENABLED=true (tela /dashboard/acs-convites.html)
 
 
 @app.get("/api/health")
