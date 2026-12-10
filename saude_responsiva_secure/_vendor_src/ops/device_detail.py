@@ -203,6 +203,8 @@ def build_device_detail(row: Mapping[str, Any]) -> Dict[str, Any]:
         "received_at": row.get("received_at") or latest.get("received_at"),
         "online": bool(row.get("online")),
         "app_version": first_app_version(row, latest, extra, raw),
+        "watch_battery_pct": row.get("watch_battery_pct"),
+        "watch_battery_at": row.get("watch_battery_at"),
         "vitals": {
             "heart_rate": row.get("heart_rate"),
             "spo2": row.get("spo2"),

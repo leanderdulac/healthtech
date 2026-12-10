@@ -61,4 +61,15 @@ const ignoredOutOfRange = logic.carryLastActivity(
 );
 assert.strictEqual(ignoredOutOfRange.spo2, 97);
 
+// Bateria do relógio: 0 vale, lixo não, e a última leitura válida acompanha frames sem ela.
+assert.strictEqual(logic.formatBattery(63), "63%");
+assert.strictEqual(logic.formatBattery(0), "0%");
+assert.strictEqual(logic.formatBattery(null), "—");
+assert.strictEqual(logic.formatBattery(101), "—");
+assert.strictEqual(logic.formatBattery(true), "—");
+const keptBattery = logic.carryLastActivity({ watch_battery_pct: 41, watch_battery_at: "t0" }, { received_at: "t1" });
+assert.strictEqual(keptBattery.watch_battery_pct, 41);
+assert.strictEqual(keptBattery.watch_battery_at, "t0");
+assert.strictEqual(logic.carryLastActivity({}, { received_at: "t1" }).watch_battery_pct, null);
+
 console.log("ok fleet_logic.js");
