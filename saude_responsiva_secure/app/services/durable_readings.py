@@ -524,6 +524,12 @@ def _value_and_unit(frame: Dict[str, Any], extra: Dict[str, Any], metric_type: s
         ("activity_level", extra.get("activity_level"), "count"),
     ]
     metric = (metric_type or "").lower()
+    if "respiratory" in metric or metric in {"resp_rate", "rr_rate"}:
+        resp = raw.get("respiratory_rate", extra.get("respiratory_rate"))
+        try:
+            return (float(resp) if resp is not None else None), "breaths_per_min"
+        except (TypeError, ValueError):
+            return None, "breaths_per_min"
     if "spo2" in metric and "heart_rate" not in metric:
         spo2 = raw.get("spo2_percent", extra.get("spo2"))
         try:

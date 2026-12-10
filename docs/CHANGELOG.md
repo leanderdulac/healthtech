@@ -5,6 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/). O projeto se
 ## [Unreleased]
 
 ### Added
+- **Frequência respiratória e idade na matriz (10/12/2026)** — campo opcional `respiratory_rate` no ingest (sem migração); regras `fr_001`–`fr_003` com cortes NEWS2; idade (`patient_context.age_years`/`birth_date`) como modificador que só promove (`id_001` febre ≥65 anos; ★→★★ em hipoglicemia e queda ≥65 anos). As 23 regras R2 "isoladas" ficam como estão, com decisão documentada por regra. Detalhes: `docs/next2u/revisao_isolada_fr_idade_2026-12-10.md`
 - **Idempotência no ingest de wearables (secure)** — `client_reading_id` / `Idempotency-Key` / chave natural; resend não duplica; batch com `results[]` por item (`accepted`/`duplicate`/`rejected`). Contrato: `docs/contracts/WEARABLE_INGEST_IDEMPOTENCY.md`
 - **Leituras duráveis** — tabela `wearable_readings` no Postgres operacional (`DATABASE_URL`, Cloud SQL `healthtech-pg`); migração `saude_responsiva_secure/migrations/001_wearable_readings.sql`. Sem URL: memória. URL setada e banco caído: ingest/latest/history 503.
 - **Vendor `src.ops` na imagem secure** — `timestamps`, `patients_routes`, `operational_patients`, `live_devices`, `device_registry` em `_vendor_src/` (ingest + GET `/api/v1/patients`; `--check` pega drift). Sem live_watch_bridge.

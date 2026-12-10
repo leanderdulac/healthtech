@@ -453,6 +453,52 @@ def _build_preds() -> Dict[int, Pred]:
 PREDICATES: Dict[int, Pred] = _build_preds()
 
 
+# ---------------------------------------------------------------------------
+# "Medida isolada" na R2 — decisão por regra (revisão de 10/12/2026)
+# ---------------------------------------------------------------------------
+# Em 23 regras o texto da R2 diz "isolada" / "em medida isolada" e o predicado
+# não exige leitura única. Decisão: o predicado continua disparando já na 1ª
+# leitura válida E também quando a leitura se repete. Motivos gerais:
+#  1. A própria R2 ramifica essas regras com "confirmação ou persistência →
+#     promover para ★★" (variantes .3/.5 etc.): "isolada" ali não exclui a
+#     repetição; a persistência sobe estrelas em next2u_promotion.
+#  2. O ingest só calcula consecutive_valid por SpO2 e glicemia
+#     (alert_ingest.vitals_from_ingest_context); para PA, temperatura e FC
+#     exigir "leitura única" não teria como ser medido e apagaria alertas.
+#  3. Onde "isolada" quer dizer "sem outro sinal associado", a regra combinada
+#     mais grave vence pela precedência; a R3 trava casos em que a regra
+#     isolada é o principal mesmo com outro sinal (ex.: n2u_009 → n2u_008).
+#  4. "Medida válida / tecnicamente válida" é garantida no ingest (faixas
+#     aceitas, wear_status, PA sistólica > diastólica, estimativa phantom não
+#     confiável descartada), antes da matriz.
+# Nenhuma das 23 é ★★★; nenhuma perde sensibilidade.
+ISOLATED_READING_POLICY: Dict[int, str] = {
+    7: "Mantida. Dispara na 1ª leitura; o 'persistente' do nome (catálogo R2) é tratado pela promoção por persistência (★→★★, variantes 007.3/007.5). Divergência nome × texto anotada para revisão clínica.",
+    8: "Mantida. 'Sem outros sinais' resolvido pela precedência; a R3 trava n2u_009 → n2u_008, então precisa disparar mesmo com SpO2 93–94%.",
+    11: "Mantida. Leitura única basta; não há regra irmã 'persistente' — exigir leitura única apagaria o alerta na 2ª leitura.",
+    12: "Mantida. 'Sistólica isolada' é o termo clínico (HSI: PAS alta com PAD normal), não 'leitura única'. R3: principal n2u_011.",
+    13: "Mantida. 'Diastólica isolada' é o termo clínico (HDI). R3: principal n2u_011.",
+    14: "Mantida. HSI importante; sem irmã persistente — exigir leitura única reduziria sensibilidade.",
+    15: "Mantida. HDI importante; sem irmã persistente.",
+    22: "Mantida. Duplicata R2 de n2u_026; dispara na 1ª leitura; PA não tem persistência medida no ingest.",
+    23: "Mantida. Duplicata R2 de n2u_027; idem.",
+    26: "Mantida. Igual a n2u_022 (R3: principal n2u_022).",
+    27: "Mantida. Igual a n2u_023 (R3: principal n2u_023).",
+    30: "Mantida. A versão persistente é n2u_043 (★★), que vence por gravidade com 2 leituras; não excluir a 2ª leitura evita perder o hit se a confirmação falhar.",
+    31: "Mantida. R3 trava n2u_044 → n2u_031.",
+    42: "Mantida. 'Tecnicamente válida' é garantida no ingest (faixa 50–100%, wear_status, duplicata).",
+    44: "Mantida. 'Queda isolada' = sem outro sinal; R3: principal n2u_031.",
+    52: "Mantida. Duplicata R2 de n2u_057; temperatura sem persistência medida no ingest.",
+    53: "Mantida. R3: principal n2u_060.",
+    57: "Mantida. R3: principal n2u_052; validade garantida no ingest.",
+    58: "Mantida. Febre ≥39,1 °C ★★ não pode depender de leitura única; validade no ingest.",
+    59: "Mantida. R3: principal n2u_060.",
+    61: "Mantida. A R3 trava n2u_069 (hipoglicemia persistente) → principal n2u_061, então n2u_061 tem de disparar também com 2 leituras.",
+    70: "Mantida. A versão persistente é n2u_071 (★★), que vence por gravidade com 2 leituras.",
+    94: "Mantida. FC não tem persistência medida no ingest; R3: principal n2u_100. Pendência clínica: n2u_100 ('persistente' no nome) não exige persistência.",
+}
+
+
 def _short_name(suggested: str) -> str:
     return re.sub(
         r"\s*-\s*(baixo risco|risco moderado.*|alto risco.*|risco crítico.*)$",
@@ -505,6 +551,10 @@ def build_rules() -> List[Dict[str, Any]]:
                 "profile_id": profile,
             }
         )
+    # Extensões (FR e idade) entram depois de n2u_158: não mudam desempates.
+    from src.clinical_intelligence.next2u_extensions import build_extension_rules
+
+    rules.extend(build_extension_rules())
     return rules
 
 

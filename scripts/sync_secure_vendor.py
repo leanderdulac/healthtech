@@ -43,6 +43,7 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "next2u_bases.py",
         "next2u_context.py",
         "next2u_promotion.py",
+        "next2u_extensions.py",
         "care_flows.py",
     ),
     "clinical_rag": (

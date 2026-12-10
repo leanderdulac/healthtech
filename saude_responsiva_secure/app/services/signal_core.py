@@ -161,6 +161,10 @@ def _measured_raw(
         glucose = _as_float(payload.get("glucose_mgdl"))
         if glucose is not None:
             raw["glucose_mgdl"] = glucose
+    if _has(payload, "respiratory_rate"):
+        resp = _as_float(payload.get("respiratory_rate"))
+        if resp is not None and 4.0 <= resp <= 60.0:
+            raw["respiratory_rate"] = resp
     if "wear_status" in payload and payload.get("wear_status") is not None:
         raw["wear_status"] = bool(payload.get("wear_status"))
     if _has(payload, "steps"):

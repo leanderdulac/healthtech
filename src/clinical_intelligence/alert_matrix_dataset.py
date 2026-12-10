@@ -1130,6 +1130,10 @@ def generate_dataset(
     # True positives por regra (BP/glicose "medidos") + contexto Next2U
     for rule in ALERT_RULES:
         rid = rule["rule_id"]
+        if not str(rid).startswith("n2u_"):
+            # Extensões (FR/idade) ficam fora do treino sintético: não há FR nem
+            # idade em FEATURE_COLUMNS, e o dataset dos 158 não muda.
+            continue
         for _ in range(n_per_rule):
             vitals = _fill_baseline_context(_sample_for_rule(rid, r), r)
             ctx = _sample_patient_context(r, rid)
