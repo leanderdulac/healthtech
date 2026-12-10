@@ -7,12 +7,17 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
 
 from app.config import Settings, get_settings
-from app.security.auth import api_key_header, get_key_scopes
+from app.security.auth import api_key_header, get_key_scopes, require_scope
 from app.services import telemetry_store
 from app.services.connection_status import build_connection_status, public_connection_view
 from app.services.durable_readings import DurableStoreUnavailable
 
-router = APIRouter(prefix="/api/v1/connections", tags=["connections"])
+# Status de conexão mostra device_id e últimos vitais: exige chave de leitura.
+router = APIRouter(
+    prefix="/api/v1/connections",
+    tags=["connections"],
+    dependencies=[Depends(require_scope("wearables:read"))],
+)
 
 
 @router.get("/status")
@@ -26,8 +31,7 @@ def get_connection_status(
     """
     Resumo das conexões app mobile → API e device (simulador BLE / HBand SDK).
 
-    - Sem API key: visão pública (status + última amostra sem patient_id).
-    - Com wearables:read: inclui sessões por paciente.
+    Exige `wearables:read` (inclui sessões por paciente).
     """
     _ = request
     try:
@@ -55,7 +59,7 @@ def get_connection_status_public(
     online_threshold_sec: int = Query(default=30, ge=5, le=600),
     stale_threshold_sec: int = Query(default=300, ge=30, le=3600),
 ):
-    """Alias explícito da visão pública (sem autenticação)."""
+    """Visão resumida (sem patient_id). Exige `wearables:read` desde 12/2026."""
     _ = request
     try:
         history = telemetry_store.iter_patients()
