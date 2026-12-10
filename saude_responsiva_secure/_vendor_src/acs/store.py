@@ -17,7 +17,7 @@ import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime, timezone
 from typing import (
     Any,
 )
@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 TERRITORY_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 VISIT_KINDS = ("ROUTINE", "FOLLOW_UP", "DEVICE_INSTALLATION", "POST_DISCHARGE")
+UTC = timezone.utc  # datetime.UTC só existe no Python 3.11+; a CI também roda 3.10
 VISIT_OUTCOMES = ("COMPLETED", "PATIENT_ABSENT", "REFUSED", "RESCHEDULE_REQUESTED")
 
 _PATIENT_COLUMNS = (
