@@ -471,3 +471,8 @@ def test_anonymize_removes_durable_rows(durable_engine):
     )
     assert durable_readings.anonymize_patient("PAT-DUR-LGPD") is True
     assert durable_readings.get_latest("PAT-DUR-LGPD") is None
+
+
+# Central Operacional (matriz → ops_alerts, migração 012) também no PostgreSQL: o job PG do CI só roda
+# este arquivo e o de idempotência, então os casos são reexportados aqui (variante "postgres" do fixture).
+from tests.test_central_matrix_ingest import *  # noqa: E402,F401,F403
