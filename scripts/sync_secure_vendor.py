@@ -73,6 +73,7 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "config.py",
         "invite_routes.py",
         "invites.py",
+        "records.py",
         "routes.py",
         "store.py",
     ),

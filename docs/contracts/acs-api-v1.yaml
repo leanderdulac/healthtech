@@ -129,7 +129,8 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
         '409':
           description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
-            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/acs/patients/{patient_id}:
@@ -229,7 +230,8 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
         '409':
           description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
-            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/acs/agenda:
@@ -346,7 +348,8 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
         '409':
           description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
-            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/acs/visits/{visit_id}/start:
@@ -395,7 +398,8 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
         '409':
           description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
-            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/acs/visits/{visit_id}/complete:
@@ -450,7 +454,8 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
         '409':
           description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
-            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/acs/device-installations:
@@ -499,7 +504,8 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
         '409':
           description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
-            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/acs/device-installations/{installation_id}:
@@ -538,6 +544,334 @@ paths:
             confirma existência)
         '503':
           description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+  /api/v1/acs/hospitalizations:
+    get:
+      tags:
+      - acs
+      summary: Acs List Hospitalizations
+      operationId: acs_list_hospitalizations_api_v1_acs_hospitalizations_get
+      parameters:
+      - name: patient_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 3
+            maxLength: 64
+          - type: 'null'
+          title: Patient Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 10000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+    post:
+      tags:
+      - acs
+      summary: Acs Start Hospitalization
+      operationId: acs_start_hospitalization_api_v1_acs_hospitalizations_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HospitalizationStart'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
+      security:
+      - acsBearer: []
+  /api/v1/acs/hospitalizations/{hospitalization_id}/discharge:
+    post:
+      tags:
+      - acs
+      summary: Acs Discharge Hospitalization
+      operationId: acs_discharge_hospitalization_api_v1_acs_hospitalizations__hospitalization_id__discharge_post
+      parameters:
+      - name: hospitalization_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Hospitalization Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HospitalizationDischarge'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
+      security:
+      - acsBearer: []
+  /api/v1/acs/professionals:
+    get:
+      tags:
+      - acs
+      summary: Acs List Professionals
+      operationId: acs_list_professionals_api_v1_acs_professionals_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 10000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+    post:
+      tags:
+      - acs
+      summary: Acs Create Professional
+      operationId: acs_create_professional_api_v1_acs_professionals_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfessionalCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
+      security:
+      - acsBearer: []
+  /api/v1/acs/professionals/{professional_id}:
+    patch:
+      tags:
+      - acs
+      summary: Acs Update Professional
+      operationId: acs_update_professional_api_v1_acs_professionals__professional_id__patch
+      parameters:
+      - name: professional_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Professional Id
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: If-Match
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfessionalPatch'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
   /api/v1/admin/acs/assignments:
@@ -597,6 +931,73 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
+    HospitalizationDischarge:
+      properties:
+        current_state:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Current State
+        symptoms:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Symptoms
+        ac_classification:
+          anyOf:
+          - type: string
+            maxLength: 60
+          - type: 'null'
+          title: Ac Classification
+        medication_update_notes:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Medication Update Notes
+      additionalProperties: false
+      type: object
+      title: HospitalizationDischarge
+      description: 'Sem score/risco do cliente: avaliação oficial é do backend (não
+        implementada aqui).'
+    HospitalizationStart:
+      properties:
+        patient_id:
+          type: string
+          maxLength: 64
+          minLength: 3
+          title: Patient Id
+        hospital_label:
+          type: string
+          maxLength: 160
+          minLength: 1
+          title: Hospital Label
+        unit_label:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Unit Label
+        admission_reason:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Admission Reason
+        diagnoses:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Diagnoses
+      additionalProperties: false
+      type: object
+      required:
+      - patient_id
+      - hospital_label
+      title: HospitalizationStart
     InstallationCreate:
       properties:
         patient_id:
@@ -776,6 +1177,161 @@ components:
       additionalProperties: false
       type: object
       title: PatientPatch
+    ProfessionalCreate:
+      properties:
+        display_name:
+          type: string
+          maxLength: 120
+          minLength: 2
+          title: Display Name
+        cpf:
+          type: string
+          maxLength: 14
+          minLength: 11
+          pattern: ^[0-9.\-\s]{11,14}$
+          title: Cpf
+        mother_name:
+          type: string
+          maxLength: 120
+          minLength: 2
+          title: Mother Name
+        phone:
+          type: string
+          maxLength: 20
+          minLength: 8
+          pattern: ^[+0-9\s().-]{8,20}$
+          title: Phone
+        role:
+          type: string
+          enum:
+          - Médico
+          - ACS
+          - Enfermeiro
+          - Técnico de enfermagem
+          - Recepcionista
+          - Dentista
+          - Outro
+          title: Role
+        employment:
+          type: string
+          enum:
+          - Efetivo
+          - Contratado
+          - Temporário
+          - Terceirizado
+          - Residente
+          - Outro
+          title: Employment
+        cnes:
+          type: string
+          maxLength: 15
+          minLength: 1
+          pattern: ^[0-9]+$
+          title: Cnes
+        ine:
+          type: string
+          maxLength: 15
+          minLength: 1
+          pattern: ^[0-9]+$
+          title: Ine
+        municipality_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9._:-]+$
+          - type: 'null'
+          title: Municipality Id
+        ubs_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9._:-]+$
+          - type: 'null'
+          title: Ubs Id
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - cpf
+      - mother_name
+      - phone
+      - role
+      - employment
+      - cnes
+      - ine
+      title: ProfessionalCreate
+      description: Vínculo informativo da equipe da UBS. Não cria conta, papel, convite
+        nem lotação.
+    ProfessionalPatch:
+      properties:
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 2
+          - type: 'null'
+          title: Display Name
+        mother_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 2
+          - type: 'null'
+          title: Mother Name
+        phone:
+          anyOf:
+          - type: string
+            maxLength: 20
+            minLength: 8
+            pattern: ^[+0-9\s().-]{8,20}$
+          - type: 'null'
+          title: Phone
+        role:
+          anyOf:
+          - type: string
+            enum:
+            - Médico
+            - ACS
+            - Enfermeiro
+            - Técnico de enfermagem
+            - Recepcionista
+            - Dentista
+            - Outro
+          - type: 'null'
+          title: Role
+        employment:
+          anyOf:
+          - type: string
+            enum:
+            - Efetivo
+            - Contratado
+            - Temporário
+            - Terceirizado
+            - Residente
+            - Outro
+          - type: 'null'
+          title: Employment
+        cnes:
+          anyOf:
+          - type: string
+            maxLength: 15
+            minLength: 1
+            pattern: ^[0-9]+$
+          - type: 'null'
+          title: Cnes
+        ine:
+          anyOf:
+          - type: string
+            maxLength: 15
+            minLength: 1
+            pattern: ^[0-9]+$
+          - type: 'null'
+          title: Ine
+      additionalProperties: false
+      type: object
+      title: ProfessionalPatch
     TerritoryOut:
       properties:
         municipality_id:
