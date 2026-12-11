@@ -53,9 +53,14 @@ _GATE_TTL = 60.0
 _GATE_LOCK = threading.Lock()
 
 
+_CLAIM_MISS: dict[str, float] = {}
+_CLAIM_MISS_TTL = 30.0
+
+
 def clear_gate_cache() -> None:
     with _GATE_LOCK:
         _GATE_CACHE.clear()
+        _CLAIM_MISS.clear()
 
 
 # ------------------------------------------------------------------ utilitários
@@ -297,7 +302,15 @@ def revoke_invite(admin_ref: str, invite_id: str) -> dict[str, Any]:
                 store.set_assignments_conn(conn, row["actor_ref"], (), admin_ref)
             store._audit(conn, admin_ref, "admin.invite.revoke", "acs_invite", _invite_ref(invite_id), "ok")
         row = _get_row(conn, invite_id)
+    # Contas vinculadas pelo e-mail verificado (Google etc.) perdem a lotação junto (efeito imediato).
+    linked = _linked_identities(invite_id)
+    if linked:
+        with engine.begin() as conn:
+            for link in linked:
+                store.set_assignments_conn(conn, link["actor_ref"], (), admin_ref)
     _forget(row.get("actor_ref"))
+    for link in linked:
+        _forget(link["actor_ref"])
 
     auth0_status = "skipped"
     directory = get_directory()
@@ -311,6 +324,18 @@ def revoke_invite(admin_ref: str, invite_id: str) -> dict[str, Any]:
             auth0_status = "failed"
             logger.warning("acs_invite revoke_auth0_failed code=%s", exc.code)
             store.audit_standalone(admin_ref, "admin.invite.revoke_auth0", "acs_invite", _invite_ref(invite_id), "failed")
+    if directory is not None:
+        for link in linked:
+            linked_user = store._open(link.get("auth0_user_id"), "acs_invite.auth0_user_id")
+            if not isinstance(linked_user, str) or not linked_user:
+                continue
+            try:
+                directory.remove_acs_role(linked_user)
+                directory.set_blocked(linked_user, True)
+            except Auth0MgmtError as exc:
+                auth0_status = "failed"
+                logger.warning("acs_invite revoke_linked_auth0_failed code=%s", exc.code)
+                store.audit_standalone(admin_ref, "admin.invite.revoke_auth0", "acs_invite", _invite_ref(invite_id), "failed")
     out = _present(row)
     out["auth0"] = auth0_status
     return out
@@ -358,13 +383,23 @@ def login_gate(actor_ref: str) -> str | None:
 
     try:
         with store._engine().begin() as conn:
+            linked = _linked_invite_ids(actor_ref)
+            extra = ""
+            params: dict[str, Any] = {"actor": actor_ref, "revoked": "REVOKED"}
+            if linked:
+                names = []
+                for i, invite_id in enumerate(linked[:20]):
+                    params[f"l{i}"] = invite_id
+                    names.append(f":l{i}")
+                extra = f" OR invite_id IN ({', '.join(names)})"
             rows = store._rows(conn.execute(
                 text(
-                    # O convite em aberto (no máximo um por e-mail) vence o revogado.
-                    "SELECT invite_id, status, expires_at FROM acs_invites WHERE actor_ref = :actor "
+                    # O convite em aberto (no máximo um por e-mail) vence o revogado. Contas vinculadas pelo
+                    # e-mail verificado (013) seguem o MESMO convite: revogado/vencido vale para todas.
+                    f"SELECT invite_id, status, expires_at FROM acs_invites WHERE actor_ref = :actor{extra} "
                     "ORDER BY CASE WHEN status = :revoked THEN 1 ELSE 0 END, created_at DESC, invite_id DESC LIMIT 1"
                 ),
-                {"actor": actor_ref, "revoked": "REVOKED"},
+                params,
             ))
             if rows:
                 row = rows[0]
@@ -515,4 +550,156 @@ def list_web_access(limit: int = 500) -> dict[str, Any]:
             "status": _effective_status(row),
             "assignments": json.loads(row["territories"] or "[]"),
         })
+        for link in _linked_identities(row["invite_id"]):
+            linked_subject = store._open(link.get("auth0_user_id"), "acs_invite.auth0_user_id")
+            if isinstance(linked_subject, str) and linked_subject and linked_subject != subject:
+                items.append({**items[-1], "subject": linked_subject})
     return {"items": items}
+
+
+# ------------------------------------------------------------------ acesso garantido no 1º login (013)
+#
+# Decisão do Leandro (11/12/2026): quem foi convidado por e-mail entra de primeira no tablet, com a senha do convite
+# OU com o botão Google, desde que o e-mail da conta seja o MESMO e esteja VERIFICADO no Auth0. O e-mail vem da
+# Management API (fonte autoritativa), nunca do aparelho. Sem convite em aberto para esse e-mail = nada muda.
+
+
+def _linked_identities(invite_id: str) -> list[dict[str, Any]]:
+    from sqlalchemy import text
+
+    try:
+        with store._engine().connect() as conn:
+            return store._rows(conn.execute(
+                text("SELECT invite_id, actor_ref, auth0_user_id FROM acs_invite_identities WHERE invite_id = :id ORDER BY created_at"),
+                {"id": invite_id},
+            ))
+    except Exception:  # 013 ainda não aplicada: nenhuma conta vinculada
+        return []
+
+
+def _linked_invite_ids(actor_ref: str) -> list[str]:
+    from sqlalchemy import text
+
+    try:
+        with store._engine().connect() as conn:
+            rows = store._rows(conn.execute(
+                text("SELECT invite_id FROM acs_invite_identities WHERE actor_ref = :actor ORDER BY created_at DESC"),
+                {"actor": actor_ref},
+            ))
+    except Exception:  # 013 ainda não aplicada
+        return []
+    return [str(r["invite_id"]) for r in rows]
+
+
+def _open_invite_for_email(conn, email: str) -> dict[str, Any] | None:
+    """Convite em aberto (PENDING válido ou ACCEPTED) para o e-mail; vencido/revogado = None."""
+    from sqlalchemy import text
+
+    rows = store._rows(conn.execute(
+        text(f"SELECT {_COLUMNS} FROM acs_invites WHERE email_ref = :ref AND status <> :revoked "
+             "ORDER BY created_at DESC, invite_id DESC LIMIT 1"),
+        {"ref": _email_ref(email), "revoked": "REVOKED"},
+    ))
+    if not rows or _effective_status(rows[0]) not in ("PENDING", "ACCEPTED"):
+        return None
+    return rows[0]
+
+
+def claim_identity_by_email(sub: str, actor_ref: str) -> bool:
+    """Conta Auth0 sem papel/lotação no tablet: vincula ao convite em aberto do MESMO e-mail VERIFICADO.
+
+    Devolve True se a conta ficou (ou já estava) coberta por um convite em aberto — a lotação do convite é gravada
+    para esse `actor_ref` e o papel `acs` é pedido ao Auth0 (melhor esforço; o próximo token já vem com ele).
+    Idempotente. Falha do Auth0/banco = False (o login segue negado como antes, nunca amplia acesso).
+    """
+    from sqlalchemy import text
+
+    if not invites_enabled() or not sub:
+        return False
+    now_mono = time.monotonic()
+    with _GATE_LOCK:
+        if _CLAIM_MISS.get(actor_ref, 0.0) > now_mono:
+            return False
+
+    def miss() -> bool:
+        with _GATE_LOCK:
+            _CLAIM_MISS[actor_ref] = time.monotonic() + _CLAIM_MISS_TTL
+        return False
+
+    engine = store._engine()
+    # Já vinculada antes (ex.: segundo login antes de o token trazer o papel): só confirma o convite em aberto.
+    for invite_id in _linked_invite_ids(actor_ref):
+        try:
+            with engine.connect() as conn:
+                row = _get_row(conn, invite_id)
+        except Exception:
+            continue
+        if _effective_status(row) in ("PENDING", "ACCEPTED"):
+            return True
+    directory = get_directory()
+    if directory is None or not hasattr(directory, "get_profile"):
+        return miss()
+    try:
+        profile = directory.get_profile(sub)
+    except Auth0MgmtError as exc:
+        logger.warning("acs_invite email_claim_auth0_failed code=%s", exc.code)
+        return False
+    if profile is None or not profile.email_verified or not profile.email:
+        store.audit_standalone(actor_ref, "auth.email_claim", "acs_invite", None, "denied_unverified")
+        return miss()
+    try:
+        email = normalize_email(profile.email)
+    except AcsError:
+        return miss()
+    try:
+        with engine.begin() as conn:
+            row = _open_invite_for_email(conn, email)
+            if row is None:
+                return miss()
+            territories = _clean_territories(json.loads(row["territories"] or "[]"))
+            if row.get("actor_ref") != actor_ref:
+                exists = store._rows(conn.execute(
+                    text("SELECT 1 AS one FROM acs_invite_identities WHERE invite_id = :id AND actor_ref = :actor"),
+                    {"id": row["invite_id"], "actor": actor_ref},
+                ))
+                if not exists:
+                    conn.execute(
+                        text("INSERT INTO acs_invite_identities (invite_id, actor_ref, auth0_user_id, created_at) "
+                             "VALUES (:id, :actor, :uid, :now)"),
+                        {"id": row["invite_id"], "actor": actor_ref,
+                         "uid": store._seal(sub, "acs_invite.auth0_user_id"), "now": store._ts(conn)},
+                    )
+            store.set_assignments_conn(conn, actor_ref, territories, "system:email-claim")
+            store._audit(conn, actor_ref, "invite.email_claim", "acs_invite", _invite_ref(row["invite_id"]), "ok")
+    except AcsError:
+        return False
+    except Exception as exc:
+        logger.warning("acs_invite email_claim_store_failed type=%s", type(exc).__name__)
+        return False
+    _forget(actor_ref)
+    try:
+        directory.add_acs_role(sub)
+    except Auth0MgmtError as exc:  # o vínculo no Core já basta para este login
+        logger.warning("acs_invite email_claim_role_failed code=%s", exc.code)
+    return True
+
+
+def web_access_lookup(email: str) -> dict[str, Any]:
+    """Para o 1º login na Hygia Web (chave admin do servidor): o convite em aberto deste e-mail verificado.
+
+    Só devolve match com UM território (a tela cria um território por convite). Sem nome, sem subject.
+    """
+    try:
+        normalized = normalize_email(email)
+    except AcsError:
+        return {"match": False}
+    with store._engine().connect() as conn:
+        row = _open_invite_for_email(conn, normalized)
+    if row is None:
+        return {"match": False}
+    territories = json.loads(row["territories"] or "[]")
+    if len(territories) != 1:
+        return {"match": False}
+    t = territories[0]
+    return {"match": True, "invite_id": row["invite_id"], "status": _effective_status(row),
+            "territory": {"municipality_id": t["municipality_id"], "ubs_id": t["ubs_id"], "microarea_id": t["microarea_id"]}}
