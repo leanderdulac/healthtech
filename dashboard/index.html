@@ -651,11 +651,11 @@
                         <div class="endpoint-card">
                             <div class="endpoint-header">
                                 <span class="method ws">WS</span>
-                                <span class="endpoint-path">/ws/telemetry?api_key={key}</span>
+                                <span class="endpoint-path">/ws/telemetry</span>
                                 <span class="endpoint-desc">Stream contínuo de telemetria em tempo real</span>
                             </div>
                             <div class="endpoint-body">
-                                <p>Canal de WebSocket para transmissão ao vivo dos dados processados diretamente para dashboards e centrais médicas.</p>
+                                <p>Canal de WebSocket para transmissão ao vivo dos dados processados diretamente para dashboards e centrais médicas. Autentique pela sessão do painel, pelo header <code>X-API-Key</code> ou pela 1ª mensagem <code>{"type":"auth","api_key":"..."}</code> — nunca pela URL.</p>
                             </div>
                         </div>
                     </div>
@@ -821,6 +821,6 @@ curl -X POST "http://localhost:8000/api/v1/wearables/ingest" \
     <script src="fleet_logic.js?v=20261130a"></script>
     <script src="settings_panel.js?v=20261130a"></script>
     <script src="device_details.js?v=20261130a"></script>
-    <script src="app.js?v=20261130a"></script>
+    <script src="app.js?v=20261211a"></script>
 </body>
 </html>

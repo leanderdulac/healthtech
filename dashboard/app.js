@@ -65,14 +65,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function wsUrl() {
+        // A chave nunca vai na URL (URL fica no log de acesso): segue na 1ª mensagem.
         const scheme = WS_HOST.includes(".run.app") || isHttps ? "wss:" : "ws:";
-        const keyQs = apiKey ? `?api_key=${encodeURIComponent(apiKey)}` : "";
-        return `${scheme}//${WS_HOST}/ws/telemetry${keyQs}`;
+        return `${scheme}//${WS_HOST}/ws/telemetry`;
+    }
+    function wsAuthMessage() {
+        return apiKey ? JSON.stringify({ type: "auth", api_key: apiKey }) : null;
     }
     let ws = null;
     let isConnected = false;
     let reconnectTimer = null;
     let devicePollTimer = null;
+    let panelStarted = false;
+    let panelPaused = false;
+    let hiddenPauseTimer = null;
     let lastIngestStamp = "";
     let fleetDevices = [];
     let selectedDeviceId = "";
@@ -392,6 +398,8 @@ document.addEventListener("DOMContentLoaded", () => {
         ws = new WebSocket(wsUrl());
 
         ws.onopen = () => {
+            const auth = wsAuthMessage();
+            if (auth) ws.send(auth);
             updateStatusIndicator("connected");
             btnStart.disabled = false;
         };
@@ -415,7 +423,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         ws.onclose = () => {
             updateStatusIndicator("disconnected");
-            if (!hasCredential()) return;
+            if (!hasCredential() || panelPaused) return;
             reconnectTimer = setTimeout(connectWebSocket, 3000);
         };
 
@@ -760,6 +768,13 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    function stopDevicePoll() {
+        if (devicePollTimer) {
+            clearInterval(devicePollTimer);
+            devicePollTimer = null;
+        }
+    }
+
     function startDevicePoll() {
         if (devicePollTimer) clearInterval(devicePollTimer);
         pollDevices();
@@ -862,7 +877,48 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         connectWebSocket();
         startDevicePoll();
+        panelStarted = true;
     }
+
+    // Aba oculta por ~60 s: para a lista e fecha o WebSocket (sem reconectar),
+    // o que deixa o servidor e o Core ociosos. Ao voltar: busca e reconecta na hora.
+    const HIDDEN_PAUSE_MS = 60000;
+    function pausePanel() {
+        hiddenPauseTimer = null;
+        if (document.visibilityState !== "hidden" || panelPaused) return;
+        panelPaused = true;
+        stopDevicePoll();
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        if (ws) {
+            ws.onclose = null;
+            try { ws.close(); } catch (err) { /* ignore */ }
+            ws = null;
+        }
+        updateStatusIndicator("disconnected");
+    }
+    function resumePanel() {
+        if (!panelPaused) return;
+        panelPaused = false;
+        startDevicePoll();
+        connectWebSocket();
+    }
+    document.addEventListener("visibilitychange", () => {
+        if (!panelStarted) return;
+        if (document.visibilityState === "hidden") {
+            if (!hiddenPauseTimer && !panelPaused) {
+                hiddenPauseTimer = setTimeout(pausePanel, HIDDEN_PAUSE_MS);
+            }
+            return;
+        }
+        if (hiddenPauseTimer) {
+            clearTimeout(hiddenPauseTimer);
+            hiddenPauseTimer = null;
+        }
+        resumePanel();
+    });
 
     function handleTelemetryFrame(frame) {
         if (!frame || !frame.sensor_readings) return;

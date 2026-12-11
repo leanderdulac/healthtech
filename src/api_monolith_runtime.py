@@ -121,6 +121,18 @@ async def dashboard_login_gate(request: Request, call_next):
     return await call_next(request)
 
 
+from src.ops.bridge_activity import PANEL_ACTIVITY_PATHS, bridge_activity
+
+
+@app.middleware("http")
+async def panel_activity_signal(request: Request, call_next):
+    """Consulta do painel à frota mantém a ponte de relógios acordada (e a acorda na hora)."""
+    response = await call_next(request)
+    if request.url.path in PANEL_ACTIVITY_PATHS and response.status_code < 400:
+        bridge_activity.touch()
+    return response
+
+
 # Montar diretório de frontend estático
 app.mount("/dashboard", StaticFiles(directory="dashboard"), name="dashboard")
 
@@ -782,13 +794,16 @@ class ConnectionManager:
     def __init__(self):
         self.active_connections: list[WebSocket] = []
 
-    async def connect(self, websocket: WebSocket):
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, *, accepted: bool = False):
+        if not accepted:
+            await websocket.accept()
         self.active_connections.append(websocket)
+        bridge_activity.wake()
         logger.info(f"Nova conexão WebSocket aceita. Total de conexões: {len(self.active_connections)}")
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
         logger.info(f"Conexão WebSocket encerrada. Restantes: {len(self.active_connections)}")
 
     async def broadcast_json(self, message: dict):
@@ -1003,22 +1018,57 @@ async def telemetry_stream_loop():
         await asyncio.sleep(0.4)
 
 
-async def secure_watch_bridge_loop():
-    """Copia telemetria do VE30 da API segura para o WebSocket do dashboard."""
-    from src.ops.live_watch_bridge import poll_once
+def bridge_should_poll() -> bool:
+    """A ponte só consulta o Core com painel conectado (WS) ou consultado há pouco."""
+    return bool(manager.active_connections) or bridge_activity.recently_active()
+
+
+async def secure_watch_bridge_loop(
+    poll=None,
+    interval_seconds: float = 2.0,
+    idle_recheck_seconds: Optional[float] = None,
+):
+    """Copia telemetria do VE30 da API segura para o WebSocket do dashboard.
+
+    Ociosa (sem WebSocket e sem consulta à frota nos últimos 60 s) a ponte não
+    chama o Core: dorme até alguém conectar/consultar (acorda na hora pelo
+    `bridge_activity`) ou até a reconferência periódica.
+    """
+    from src.ops.bridge_activity import IDLE_RECHECK_SECONDS
+
+    if poll is None:
+        from src.ops.live_watch_bridge import poll_once as poll
 
     if not (os.environ.get("SECURE_API_BASE_URL") or "").strip():
         logger.info("SECURE_API_BASE_URL ausente — dashboard não espelha a API segura.")
         return
-    logger.info("Bridge de relógios ativo para a API segura.")
+    recheck = IDLE_RECHECK_SECONDS if idle_recheck_seconds is None else idle_recheck_seconds
+    logger.info("Bridge de relógios configurado para a API segura (só consulta com painel em uso).")
+    active = False
     while True:
+        if not bridge_should_poll():
+            if active:
+                logger.info("Bridge de relógios ocioso: sem painel em uso, não consulta o Core.")
+                active = False
+            await bridge_activity.wait(timeout=recheck)
+            continue
+        first_cycle = not active
+        if first_cycle:
+            logger.info(
+                "Bridge de relógios ativo: painel em uso (%d WebSocket(s)).",
+                len(manager.active_connections),
+            )
+            active = True
         try:
-            _devices, frames = await asyncio.to_thread(poll_once)
-            for frame in frames:
-                await manager.broadcast_json({"type": "patient_ingest", "data": frame})
+            _devices, frames = await asyncio.to_thread(poll)
+            # Ao acordar, o 1º ciclo só atualiza a referência: leituras acumuladas
+            # durante o ócio já chegam ao painel pela lista da frota.
+            if not first_cycle:
+                for frame in frames:
+                    await manager.broadcast_json({"type": "patient_ingest", "data": frame})
         except Exception as exc:
             logger.warning("Bridge de relógios falhou: %s", exc)
-        await asyncio.sleep(2.0)
+        await asyncio.sleep(interval_seconds)
 
 
 @app.on_event("startup")
@@ -1035,22 +1085,66 @@ async def startup_event():
     )
 
 
+WS_AUTH_TIMEOUT_SECONDS = 5.0
+
+
+def ws_query_key_policy() -> str:
+    """`warn` (padrão): aceita ?api_key= legado com aviso | `reject`: recusa."""
+    value = (os.environ.get("WS_QUERY_API_KEY") or "warn").strip().lower()
+    return "reject" if value == "reject" else "warn"
+
+
+async def _ws_first_message_auth(websocket: WebSocket) -> bool:
+    """Espera `{"type": "auth", "api_key": "..."}` como 1ª mensagem (socket já aceito)."""
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), timeout=WS_AUTH_TIMEOUT_SECONDS)
+        message = json.loads(raw)
+    except (asyncio.TimeoutError, ValueError, WebSocketDisconnect, RuntimeError, KeyError):
+        return False
+    if not isinstance(message, dict) or message.get("type") != "auth":
+        return False
+    key = message.get("api_key")
+    return isinstance(key, str) and bool(key) and verify_api_key(key)
+
+
 @app.websocket("/ws/telemetry")
 async def websocket_endpoint(
     websocket: WebSocket,
     api_key: Optional[str] = Query(default=None),
 ):
-    """Canal WebSocket. Auth via query ?api_key=... (browsers não enviam X-API-Key em WS)
-    ou, com o login do painel ligado, pela sessão (cookie + Origin do painel)."""
+    """Canal WebSocket do painel.
+
+    Autenticação, na ordem:
+      1. sessão do painel (cookie + Origin do painel), com o login ligado;
+      2. header X-API-Key (clientes fora do navegador);
+      3. 1ª mensagem `{"type": "auth", "api_key": "..."}` em até 5 s — o jeito
+         do navegador, sem a chave na URL (URL vai para o log de acesso);
+      4. legado `?api_key=`: aceito com aviso (WS_QUERY_API_KEY=warn, padrão)
+         ou recusado (WS_QUERY_API_KEY=reject). A chave nunca é logada.
+    """
     header_key = websocket.headers.get("x-api-key")
+    if api_key:
+        if ws_query_key_policy() == "reject":
+            logger.warning("WebSocket recusado: chave na URL (?api_key=) desativada; use a 1ª mensagem de auth.")
+            await websocket.close(code=4401, reason="Envie a chave na 1ª mensagem, não na URL")
+            return
+        logger.warning("WebSocket com chave na URL (?api_key=) — formato obsoleto; recarregue o painel.")
     session = None if (api_key or header_key) else dashboard_session.principal_from_connection(websocket)
     if session is not None and "wearables:read" not in session.session_scopes:
         session = None
-    if session is None and not verify_api_key(api_key or header_key):
-        await websocket.close(code=4401, reason="API key inválida ou ausente")
-        return
+    accepted = False
+    if session is None and (api_key or header_key):
+        if not verify_api_key(api_key or header_key):
+            await websocket.close(code=4401, reason="API key inválida ou ausente")
+            return
+    elif session is None:
+        await websocket.accept()
+        accepted = True
+        if not await _ws_first_message_auth(websocket):
+            await websocket.close(code=4401, reason="API key inválida ou ausente")
+            return
 
-    await manager.connect(websocket)
+    await manager.connect(websocket, accepted=accepted)
     try:
         # Enviar estado de configuração atual
         await websocket.send_json({
@@ -1064,6 +1158,9 @@ async def websocket_endpoint(
             # Aguarda comandos do cliente
             data_str = await websocket.receive_text()
             data = json.loads(data_str)
+            if isinstance(data, dict) and data.get("type") == "auth":
+                # Painel com sessão também manda a auth; já autenticado, ignora.
+                continue
             action = data.get("action")
             
             if action == "start":
