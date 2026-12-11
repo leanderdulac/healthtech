@@ -8,7 +8,7 @@ LIMIT/OFFSET, 422 sem território, 503 sem banco (sem vazar SQL/URL).
 |---|---|---|
 | `GET /api/v1/alerts` | `ops_alerts` (010) | filtros `status`, `alert_id`; SLA de decisão da Enfermeira = recebimento + 2 h |
 | `GET /api/v1/care-plans` | `wa_care_plans` + `wa_care_plan_items` (008, WHATSAPP_CARE_PLAN) | território pelo cadastro (`enrollments`) via `patient_ref` (índice cego); texto ao paciente (cifrado) nunca sai |
-| `GET /api/v1/care-transitions` | `ops_hospitalizations` + `ops_care_transitions` (010) | 1º contato pós-alta = alta + 48 h quando não informado |
+| `GET /api/v1/care-transitions` | episódio = `acs_hospitalizations` (011, app do ACS) + estado da transição em `ops_care_transitions` (010) | sem tabela de internação própria; alta sem estado gravado → transição derivada (1º contato = alta + 48 h, destino = UBS, plano via `wa_care_plans.hospitalization_id`); reinternação = alta anterior do paciente ≤ 30 dias; só o `hospital_label` sai do JSON cifrado da admissão |
 
 Rastreabilidade: cada linha guarda `source` (ALERT_MATRIX, RISK_ENGINE, ACS_APP, WEB, DEMO_SEED),
 `source_ref`, `created_by` e `seed_tag`; cada escrita grava `ops_record_events` (só códigos). A API
@@ -21,3 +21,6 @@ decisão sobre quais severidades viram alerta da Central.
 
 Migração: `CENTRAL_OPS_MIGRATION_CONFIRM=yes python scripts/apply_central_operacional_migration.py`
 (aditiva, idempotente, fora do boot; backup on-demand antes).
+
+Escrita da transição: `central_store.record_transition(hospitalization_id, ...)` (só para episódio com alta em
+`acs_hospitalizations`); internação/alta continuam exclusivas da API do ACS (011).

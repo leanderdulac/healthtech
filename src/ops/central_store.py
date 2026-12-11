@@ -1,7 +1,8 @@
 """Central Operacional no Core: alertas, internações/transições e leitura dos planos de cuidado.
 
-Tabelas da migração 010 (``ops_alerts``, ``ops_hospitalizations``, ``ops_care_transitions``,
-``ops_record_events``). Planos de cuidado reutilizam ``wa_care_plans``/``wa_care_plan_items``
+Tabelas da migração 010 (``ops_alerts``, ``ops_care_transitions``, ``ops_record_events``).
+Internações NÃO têm tabela própria aqui: o episódio é ``acs_hospitalizations`` (011, app do ACS);
+``ops_care_transitions`` guarda só o estado da transição pós-alta, ligado pelo ``hospitalization_id``. Planos de cuidado reutilizam ``wa_care_plans``/``wa_care_plan_items``
 (migração 008, WHATSAPP_CARE_PLAN); o território do plano vem do cadastro (``enrollments``)
 pelo índice cego ``patient_ref``.
 
@@ -301,87 +302,66 @@ def alert_from_matrix(patient_id: str, territory: Dict[str, str], matrix: Dict[s
     }
 
 
-def record_hospitalization(data: Dict[str, Any], *, actor: str, source: str, seed_tag: Optional[str] = None, engine=None) -> Dict[str, Any]:
-    """Abre (e opcionalmente fecha com alta) um episódio; a alta cria a transição de cuidado."""
+def record_transition(hospitalization_id: str, data: Dict[str, Any], *, actor: str, source: str, seed_tag: Optional[str] = None,
+                      engine=None) -> Dict[str, Any]:
+    """Grava/atualiza o estado da transição de um episódio com alta em acs_hospitalizations (011). O episódio em si
+    (internação/alta) é escrito só pela API do ACS; aqui não se cria nem se altera internação."""
     from sqlalchemy import text
 
     engine = engine or _engine()
     source = _one_of(source, SOURCES, "source")
     actor = _id(actor, "actor")
-    hid = _id(data.get("hospitalization_id") or f"hosp_{uuid.uuid4().hex[:20]}", "hospitalization_id")
-    patient_id = _id(data.get("patient_id"), "patient_id")
-    mun, ubs, micro = _territory(data)
-    admitted = _ts(data.get("admitted_at"), "admitted_at")
-    discharged = _ts(data.get("discharged_at"), "discharged_at", required=False)
-    if discharged and discharged < admitted:
-        raise CentralValidationError("alta antes da internação")
-    status = "DISCHARGED" if discharged else "HOSPITALIZED"
-    facility_name = data.get("facility_name")
-    if facility_name is not None and (not isinstance(facility_name, str) or len(facility_name) > 160):
-        raise CentralValidationError("facility_name inválido")
+    hid = _id(hospitalization_id, "hospitalization_id")
+    t_status = _one_of(data.get("status", "WAITING_CARE_PLAN"), TRANSITION_STATUSES, "status")
+    score = data.get("risk_score_at_discharge")
+    if score is not None and (not isinstance(score, int) or isinstance(score, bool) or not 0 <= score <= 100):
+        raise CentralValidationError("risk_score_at_discharge inválido")
     now = utcnow()
-    transition = data.get("transition") or {}
     with engine.begin() as conn:
-        if conn.execute(text("SELECT 1 FROM ops_hospitalizations WHERE hospitalization_id=:id"), {"id": hid}).fetchone():
-            raise CentralConflict("hospitalization_id já existe")
-        open_episode = conn.execute(
-            text("SELECT hospitalization_id FROM ops_hospitalizations WHERE patient_id=:p AND status='HOSPITALIZED'"), {"p": patient_id}
-        ).fetchone()
-        if open_episode:
-            raise CentralConflict("paciente já tem internação em curso")
-        conn.execute(
-            text(
-                "INSERT INTO ops_hospitalizations (hospitalization_id, patient_id, municipality_id, ubs_id, microarea_id, facility_id, "
-                "facility_name, outside_municipality, admitted_at, discharged_at, status, previous_hospitalization_id, readmission_flag, "
-                "origin_alert_id, source, source_ref, seed_tag, version, created_by, created_at, updated_at) VALUES "
-                "(:id, :pid, :mun, :ubs, :micro, :fid, :fname, :outside, :adm, :dis, :status, :prev, :readm, :alert, "
-                ":source, :sref, :seed, 1, :actor, :now, :now)"
-            ),
-            {"id": hid, "pid": patient_id, "mun": mun, "ubs": ubs, "micro": micro,
-             "fid": _id(data.get("facility_id"), "facility_id", required=False), "fname": facility_name,
-             "outside": data.get("outside_municipality"), "adm": _iso(admitted), "dis": _iso(discharged), "status": status,
-             "prev": _id(data.get("previous_hospitalization_id"), "previous_hospitalization_id", required=False),
-             "readm": data.get("readmission_flag"), "alert": _id(data.get("origin_alert_id"), "origin_alert_id", required=False),
-             "source": source, "sref": _id(data.get("source_ref"), "source_ref", required=False), "seed": seed_tag,
-             "actor": actor, "now": _iso(now)},
-        )
-        _event(conn, "HOSPITALIZATION", hid, "ADMISSION_RECORDED", actor, source, seed_tag, admitted)
-        tid = None
-        if discharged:
-            _event(conn, "HOSPITALIZATION", hid, "DISCHARGE_RECORDED", actor, source, seed_tag, discharged)
-            tid = _id(transition.get("transition_id") or f"trn_{uuid.uuid4().hex[:20]}", "transition_id")
-            t_status = _one_of(transition.get("status", "WAITING_CARE_PLAN"), TRANSITION_STATUSES, "transition.status")
-            first_deadline = _ts(transition.get("first_contact_deadline_at"), "first_contact_deadline_at", required=False) or discharged + POST_DISCHARGE_FIRST_CONTACT
-            first_contact = _ts(transition.get("first_contact_at"), "first_contact_at", required=False)
-            completed = _ts(transition.get("completed_at"), "completed_at", required=False)
-            if t_status == "COMPLETED" and completed is None:
-                completed = first_contact or discharged
-            score = transition.get("risk_score_at_discharge")
-            if score is not None and (not isinstance(score, int) or not 0 <= score <= 100):
-                raise CentralValidationError("risk_score_at_discharge inválido")
-            conn.execute(
-                text(
-                    "INSERT INTO ops_care_transitions (transition_id, hospitalization_id, status, destination_health_unit_id, "
-                    "risk_score_at_discharge, risk_level_at_discharge, care_plan_id, responsible_professional_id, "
-                    "first_contact_deadline_at, first_contact_at, counterreferral_status, completed_at, source, source_ref, seed_tag, "
-                    "version, created_by, created_at, updated_at) VALUES (:id, :hid, :status, :dest, :score, :risk, :plan, :resp, "
-                    ":fdl, :fc, :cr, :done, :source, :sref, :seed, 1, :actor, :now, :now)"
-                ),
-                {"id": tid, "hid": hid, "status": t_status,
-                 "dest": _id(transition.get("destination_health_unit_id", ubs), "destination_health_unit_id", required=False),
-                 "score": score, "risk": _one_of(transition.get("risk_level_at_discharge"), RISK_LEVELS, "risk_level_at_discharge", required=False),
-                 "plan": _id(transition.get("care_plan_id"), "care_plan_id", required=False),
-                 "resp": _id(transition.get("responsible_professional_id"), "responsible_professional_id", required=False),
-                 "fdl": _iso(first_deadline), "fc": _iso(first_contact),
-                 "cr": _one_of(transition.get("counterreferral_status", "AVAILABLE_TO_UNIT"), ("PENDING", "AVAILABLE_TO_UNIT"), "counterreferral_status"),
-                 "done": _iso(completed), "source": source, "sref": _id(data.get("source_ref"), "source_ref", required=False),
-                 "seed": seed_tag, "actor": actor, "now": _iso(now)},
-            )
+        if not _table_exists(conn, "acs_hospitalizations"):
+            raise CentralValidationError("acs_hospitalizations (011) ausente")
+        h = conn.execute(text("SELECT ubs_id, status, discharged_at FROM acs_hospitalizations WHERE hospitalization_id=:id"), {"id": hid}).mappings().fetchone()
+        if not h:
+            raise CentralValidationError("episódio inexistente")
+        if h["status"] != "DISCHARGED" or h["discharged_at"] is None:
+            raise CentralConflict("transição só existe após a alta")
+        discharged = _ts(h["discharged_at"], "discharged_at")
+        first_contact = _ts(data.get("first_contact_at"), "first_contact_at", required=False)
+        completed = _ts(data.get("completed_at"), "completed_at", required=False)
+        if t_status == "COMPLETED" and completed is None:
+            completed = first_contact or now
+        values = {
+            "hid": hid, "status": t_status,
+            "dest": _id(data.get("destination_health_unit_id", h["ubs_id"]), "destination_health_unit_id", required=False),
+            "score": score, "risk": _one_of(data.get("risk_level_at_discharge"), RISK_LEVELS, "risk_level_at_discharge", required=False),
+            "plan": _id(data.get("care_plan_id"), "care_plan_id", required=False),
+            "resp": _id(data.get("responsible_professional_id"), "responsible_professional_id", required=False),
+            "fdl": _iso(discharged + POST_DISCHARGE_FIRST_CONTACT), "fc": _iso(first_contact),
+            "cr": _one_of(data.get("counterreferral_status", "PENDING"), ("PENDING", "AVAILABLE_TO_UNIT"), "counterreferral_status"),
+            "done": _iso(completed), "source": source, "seed": seed_tag, "actor": actor, "now": _iso(now),
+        }
+        current = conn.execute(text("SELECT transition_id, first_contact_at, status FROM ops_care_transitions WHERE hospitalization_id=:hid"),
+                               {"hid": hid}).mappings().fetchone()
+        if current:
+            tid = current["transition_id"]
+            conn.execute(text(
+                "UPDATE ops_care_transitions SET status=:status, destination_health_unit_id=:dest, risk_score_at_discharge=:score, "
+                "risk_level_at_discharge=:risk, care_plan_id=:plan, responsible_professional_id=:resp, first_contact_deadline_at=:fdl, "
+                "first_contact_at=:fc, counterreferral_status=:cr, completed_at=:done, version=version+1, updated_at=:now "
+                "WHERE hospitalization_id=:hid"), values)
+        else:
+            tid = f"{hid}:transicao"
+            conn.execute(text(
+                "INSERT INTO ops_care_transitions (transition_id, hospitalization_id, status, destination_health_unit_id, "
+                "risk_score_at_discharge, risk_level_at_discharge, care_plan_id, responsible_professional_id, "
+                "first_contact_deadline_at, first_contact_at, counterreferral_status, completed_at, source, source_ref, seed_tag, "
+                "version, created_by, created_at, updated_at) VALUES (:tid, :hid, :status, :dest, :score, :risk, :plan, :resp, "
+                ":fdl, :fc, :cr, :done, :source, NULL, :seed, 1, :actor, :now, :now)"), {**values, "tid": tid})
             _event(conn, "CARE_TRANSITION", tid, "TRANSITION_OPENED", actor, source, seed_tag, discharged)
-            if first_contact:
-                _event(conn, "CARE_TRANSITION", tid, "FIRST_CONTACT_RECORDED", actor, source, seed_tag, first_contact)
-            if t_status == "COMPLETED":
-                _event(conn, "CARE_TRANSITION", tid, "TRANSITION_COMPLETED", actor, source, seed_tag, completed)
+        if first_contact and not (current and current["first_contact_at"]):
+            _event(conn, "CARE_TRANSITION", tid, "FIRST_CONTACT_RECORDED", actor, source, seed_tag, first_contact)
+        if t_status == "COMPLETED" and not (current and current["status"] == "COMPLETED"):
+            _event(conn, "CARE_TRANSITION", tid, "TRANSITION_COMPLETED", actor, source, seed_tag, completed)
     return {"hospitalization_id": hid, "transition_id": tid}
 
 
@@ -500,8 +480,47 @@ def list_alerts(territories: Sequence[TerritoryScope], limit: int = 50, offset: 
     return items, total
 
 
+READMISSION_WINDOW = timedelta(days=30)
+_HOSP_SELECT = ("hospitalization_id, patient_id, municipality_id, ubs_id, microarea_id, status, admitted_at, discharged_at, "
+                "admission, version, created_at, updated_at")
+
+
+def _table_exists(conn, name: str) -> bool:
+    from sqlalchemy import inspect
+    return inspect(conn).has_table(name)
+
+
+def _derived_transition(r: Dict[str, Any], plan: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Alta sem estado gravado em ops_care_transitions: projeção determinística (1º contato em 48 h, destino = UBS)."""
+    discharged = _ts(r["discharged_at"], "discharged_at")
+    status = "WAITING_CARE_PLAN" if not plan or plan["status"] == "DRAFT" else "ACTIVE_POST_DISCHARGE"
+    return {
+        "transition_id": f"{r['hospitalization_id']}:transicao", "status": status, "destination_health_unit_id": r["ubs_id"],
+        "risk_score_at_discharge": None, "risk_level_at_discharge": None, "care_plan_id": plan["care_plan_id"] if plan else None,
+        "responsible_professional_id": None, "first_contact_deadline_at": _iso(discharged + POST_DISCHARGE_FIRST_CONTACT),
+        "first_contact_at": None, "counterreferral_status": "PENDING", "completed_at": None, "demo_seed": False, "version": 1,
+        "created_at": _iso(discharged), "updated_at": _iso(r["updated_at"]),
+    }
+
+
+def _hospital_label(value: Any) -> Optional[str]:
+    """Só o rótulo do hospital (não clínico) sai do JSON cifrado da admissão; motivo e diagnósticos ficam no Core."""
+    if not value:
+        return None
+    try:
+        from src.acs.records import _open_json
+        label = _open_json(value, "acs_hospitalization.admission").get("hospital_label")
+    except Exception:  # sem chave/registro ilegível: não expõe nada
+        return None
+    return label.strip()[:160] if isinstance(label, str) and label.strip() else None
+
+
 def list_transitions(territories: Sequence[TerritoryScope], limit: int = 50, offset: int = 0, *,
                      hospitalization_id: Optional[str] = None):
+    """Episódios de internação do app do ACS (acs_hospitalizations, 011) + transição de cuidado pós-alta
+    (estado em ops_care_transitions, 010; sem estado gravado → projeção determinística)."""
+    from sqlalchemy import bindparam, text
+
     scopes = list(territories)
     if not scopes:
         return [], 0
@@ -513,17 +532,33 @@ def list_transitions(territories: Sequence[TerritoryScope], limit: int = 50, off
     t_cols = ", ".join(f"t.{c} AS t_{c}" for c in (
         "transition_id", "status", "destination_health_unit_id", "risk_score_at_discharge", "risk_level_at_discharge",
         "care_plan_id", "responsible_professional_id", "first_contact_deadline_at", "first_contact_at",
-        "counterreferral_status", "completed_at", "seed_tag", "version", "created_at", "updated_at"))
+        "counterreferral_status", "completed_at", "source", "seed_tag", "version", "created_at", "updated_at"))
+    h_cols = ", ".join(f"h.{c.strip()}" for c in _HOSP_SELECT.split(","))
     try:
         with _engine().connect() as conn:
+            if not _table_exists(conn, "acs_hospitalizations"):
+                return [], 0
             total, rows = _paged(
-                conn, f"SELECT COUNT(*) FROM ops_hospitalizations h{where}",
-                f"SELECT h.*, {t_cols}, {_PATIENT_COLS} FROM ops_hospitalizations h "
+                conn, f"SELECT COUNT(*) FROM acs_hospitalizations h{where}",
+                f"SELECT {h_cols}, {t_cols}, {_PATIENT_COLS} FROM acs_hospitalizations h "
                 "LEFT JOIN ops_care_transitions t ON t.hospitalization_id = h.hospitalization_id "
                 f"LEFT JOIN enrollments e ON e.patient_id = h.patient_id{where} "
                 "ORDER BY h.updated_at DESC, h.hospitalization_id ASC LIMIT :limit OFFSET :offset", params, limit, offset)
-            h_events = _events(conn, "HOSPITALIZATION", [r["hospitalization_id"] for r in rows])
             t_events = _events(conn, "CARE_TRANSITION", [r["t_transition_id"] for r in rows if r["t_transition_id"]])
+            patients = sorted({r["patient_id"] for r in rows})
+            history: Dict[str, List[Dict[str, Any]]] = {}
+            if patients:
+                stmt = text("SELECT hospitalization_id, patient_id, admitted_at, discharged_at FROM acs_hospitalizations "
+                            "WHERE patient_id IN :ids AND discharged_at IS NOT NULL").bindparams(bindparam("ids", expanding=True))
+                for p in conn.execute(stmt, {"ids": patients}).mappings():
+                    history.setdefault(p["patient_id"], []).append(dict(p))
+            pending = [r["hospitalization_id"] for r in rows if r["status"] == "DISCHARGED" and not r["t_transition_id"]]
+            plans: Dict[str, Dict[str, Any]] = {}
+            if pending and _table_exists(conn, "wa_care_plans"):
+                stmt = text("SELECT care_plan_id, status, hospitalization_id, updated_at FROM wa_care_plans WHERE hospitalization_id IN :ids "
+                            "ORDER BY updated_at DESC, care_plan_id ASC").bindparams(bindparam("ids", expanding=True))
+                for p in conn.execute(stmt, {"ids": pending}).mappings():
+                    plans.setdefault(p["hospitalization_id"], dict(p))
     except OperationalDbUnavailable:
         raise
     except Exception as exc:
@@ -531,6 +566,13 @@ def list_transitions(territories: Sequence[TerritoryScope], limit: int = 50, off
         raise OperationalDbUnavailable(type(exc).__name__) from exc
     items = []
     for r in rows:
+        hid, admitted = r["hospitalization_id"], _ts(r["admitted_at"], "admitted_at")
+        # Reinternação: alta anterior do mesmo paciente até 30 dias antes desta admissão (derivado, não informado).
+        previous = None
+        for p in history.get(r["patient_id"], []):
+            dis = _ts(p["discharged_at"], "discharged_at")
+            if p["hospitalization_id"] != hid and dis <= admitted and admitted - dis <= READMISSION_WINDOW and (previous is None or dis > previous[1]):
+                previous = (p["hospitalization_id"], dis)
         transition = None
         if r["t_transition_id"]:
             transition = {
@@ -543,16 +585,19 @@ def list_transitions(territories: Sequence[TerritoryScope], limit: int = 50, off
                 "demo_seed": bool(r["t_seed_tag"]), "version": int(r["t_version"] or 1),
                 "created_at": _iso(r["t_created_at"]), "updated_at": _iso(r["t_updated_at"]),
             }
+        elif r["status"] == "DISCHARGED":
+            transition = _derived_transition(r, plans.get(hid))
+        events = [{"event_id": f"{hid}:admission", "action": "ADMISSION_RECORDED", "source": "ACS_APP", "demo_seed": False, "at": _iso(r["admitted_at"])}]
+        if r["discharged_at"] is not None:
+            events.append({"event_id": f"{hid}:discharge", "action": "DISCHARGE_RECORDED", "source": "ACS_APP", "demo_seed": False, "at": _iso(r["discharged_at"])})
         items.append({
-            "hospitalization_id": r["hospitalization_id"], "patient_id": r["patient_id"], "municipality_id": r["municipality_id"],
-            "ubs_id": r["ubs_id"], "microarea_id": r["microarea_id"], "facility_id": r["facility_id"], "facility_name": r["facility_name"],
-            "outside_municipality": None if r["outside_municipality"] is None else bool(r["outside_municipality"]),
-            "admitted_at": _iso(r["admitted_at"]), "discharged_at": _iso(r["discharged_at"]), "status": r["status"],
-            "previous_hospitalization_id": r["previous_hospitalization_id"],
-            "readmission_flag": None if r["readmission_flag"] is None else bool(r["readmission_flag"]),
-            "origin_alert_id": r["origin_alert_id"], "source": r["source"], "demo_seed": bool(r["seed_tag"]),
+            "hospitalization_id": hid, "patient_id": r["patient_id"], "municipality_id": r["municipality_id"],
+            "ubs_id": r["ubs_id"], "microarea_id": r["microarea_id"], "facility_id": None, "facility_name": _hospital_label(r["admission"]),
+            "outside_municipality": None, "admitted_at": _iso(r["admitted_at"]), "discharged_at": _iso(r["discharged_at"]), "status": r["status"],
+            "previous_hospitalization_id": previous[0] if previous else None, "readmission_flag": previous is not None,
+            "origin_alert_id": None, "source": "ACS_APP", "demo_seed": bool(r["t_seed_tag"]),
             "version": int(r["version"] or 1), "created_at": _iso(r["created_at"]), "updated_at": _iso(r["updated_at"]),
-            "events": h_events.get(r["hospitalization_id"], []) + (t_events.get(r["t_transition_id"], []) if r["t_transition_id"] else []),
+            "events": events + (t_events.get(r["t_transition_id"], []) if r["t_transition_id"] else []),
             "transition": transition, "patient": _patient(r, r["patient_id"]),
         })
     return items, total
