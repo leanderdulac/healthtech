@@ -73,6 +73,16 @@ def _error(exc: AcsError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"error_code": exc.code, **exc.extra})
 
 
+@router.get("/territories")
+def admin_list_acs_territories(principal: str = Depends(require_scope("admin"))):
+    """Catálogo somente leitura de IDs (e nomes opcionais) de município/UBS/microárea em uso."""
+    try:
+        data = invites.list_territories()
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return JSONResponse(data, headers=NO_STORE)
+
+
 @router.get("")
 def admin_list_acs_invites(
     status: Literal["PENDING", "ACCEPTED", "REVOKED", "EXPIRED"] | None = Query(default=None),

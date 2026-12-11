@@ -42,6 +42,7 @@ Escopo `admin`: chave admin na API secure ou sessão admin do painel
 
 | Método | Rota | |
 | --- | --- | --- |
+| GET | `/api/v1/admin/acs/invites/territories` | Catálogo somente leitura município → UBS → microárea (IDs em uso em `enrollments`/`acs_assignments` + nomes opcionais). Sem dado de paciente. |
 | GET | `/api/v1/admin/acs/invites[?status=PENDING\|ACCEPTED\|EXPIRED\|REVOKED]` | Lista (sem link) |
 | POST | `/api/v1/admin/acs/invites` | `{email, display_name, assignments:[{municipality_id, ubs_id, microarea_id}], ttl_hours?}` → 201 com `link` (uma vez) |
 | POST | `/api/v1/admin/acs/invites/{id}/resend` | `{ttl_hours?}` → novo `link` |
@@ -94,3 +95,19 @@ e a criação de senha acontece no link. Melhoria opcional para uma próxima ver
 "Primeiro acesso? Use o link enviado pela coordenação" e um botão "Esqueci minha senha"
 que abre o Universal Login direto na tela de redefinição, além de mensagens para
 `ACS_INVITE_EXPIRED` / `ACS_ACCESS_REVOKED`.
+
+
+## Catálogo de territórios (somente leitura)
+
+`GET /api/v1/admin/acs/invites/territories` alimenta os seletores encadeados da tela
+"Convidar enfermeira" (next2u-web), para ninguém digitar IDs. Resposta:
+`{"municipalities":[{"id","name","ubs":[{"id","name","microareas":[{"id","name"}]}]}]}`.
+
+- Fonte dos IDs: `DISTINCT` de município/UBS/microárea em `enrollments` e lotações ativas em
+  `acs_assignments` (só os três campos territoriais; nenhum dado de paciente).
+- O Core **não tem tabela de nomes**. `name` vem `null` e a tela mostra o ID. Para exibir nomes
+  (e incluir territórios ainda sem pacientes) defina `ACS_TERRITORY_CATALOG_JSON`, p. ex.
+  `{"BH":{"name":"Belo Horizonte","ubs":{"BH01":{"name":"UBS 01","microareas":{"Belvedere":"Belvedere"}}}}}`.
+  JSON inválido é ignorado (log de aviso). Só rótulos/IDs, nunca dado de paciente.
+- Mesmo portão das demais rotas de convite: `ACS_INVITES_ENABLED` + escopo `admin`. O filtro por
+  escopo do usuário é feito pelo BFF do web; a validação final continua no `POST` de convite.
