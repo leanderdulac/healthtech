@@ -216,3 +216,59 @@ def test_fleet_row_keeps_steps_and_blood_pressure():
     assert later["blood_pressure_sys"] == 118
     assert later["blood_pressure_dia"] == 76
     clear_all()
+
+
+def test_off_wrist_reading_on_server_does_not_confirm_next_one():
+    """Fluxo real do Core: o quadro fora do pulso fica no histórico, mas não confirma o próximo."""
+    from app.services.telemetry_store import append_reading, clear_all
+
+    clear_all()
+    patient = "PAT-WEAROFF-001"
+    off = process_ingest_frame(
+        {
+            "patient_id": patient,
+            "heart_rate": 80,
+            "spo2": 98,
+            "sleep_hours": 5,
+            "wear_status": False,
+            "timestamp": "2026-10-09T15:00:00Z",
+            "ingest_source": "ble_hband",
+        }
+    )
+    assert off["raw_telemetry"]["wear_status"] is False
+    append_reading(patient, off)
+    second = process_ingest_frame(
+        {
+            "patient_id": patient,
+            "heart_rate": 81,
+            "spo2": 98.4,
+            "sleep_hours": 5,
+            "wear_status": True,
+            "timestamp": "2026-10-09T15:10:00Z",
+            "ingest_source": "ble_hband",
+        }
+    )
+    assert second["clinical_alerts"]["vitals_used"]["consecutive_valid"] == 1
+    assert second["clinical_alerts"]["is_true_alert"] is False
+    clear_all()
+
+
+def test_watch_nested_bp_keeps_method_without_changing_rule():
+    frame = process_ingest_frame(
+        {
+            "patient_id": "PAT-BPMETHOD-001",
+            "heart_rate": 80,
+            "blood_pressure": {"systolic": 132, "diastolic": 84},
+            "bp_method": "ppg_public",
+            "wear_status": True,
+            "timestamp": "2026-10-09T15:00:00Z",
+            "ingest_source": "ble_hband",
+        }
+    )
+    raw = frame["raw_telemetry"]
+    assert raw["blood_pressure_sys"] == 132
+    assert raw["bp_method"] == "ppg_public"
+    meta = frame["clinical_alerts"]["source_meta"]
+    assert meta["bp_source"] == "measured"
+    assert meta["bp_reliable"] is True
+    assert meta["bp_method"] == "ppg_public"
