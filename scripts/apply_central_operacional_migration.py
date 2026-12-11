@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aplica a migração 010 (Central Operacional: alertas, internações/transições, trilha), fora do boot.
+"""Aplica as migrações 010 (Central Operacional: alertas, transições, trilha) e 012 (ocorrências da matriz), fora do boot.
 
 Aditiva e idempotente (só CREATE TABLE/INDEX IF NOT EXISTS). Recusa rodar sem
 ``CENTRAL_OPS_MIGRATION_CONFIRM=yes``. Faça backup on-demand do Cloud SQL antes.
@@ -28,6 +28,7 @@ def main() -> int:
 
     print(f"dialeto: {central_store.apply_schema(confirm=True)}")
     print(f"schema_ready: {central_store.schema_ready()}")
+    print(f"matrix_schema_ready: {central_store.matrix_schema_ready()}")
     return 0
 
 

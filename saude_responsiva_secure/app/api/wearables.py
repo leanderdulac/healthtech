@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, NoReturn, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -30,6 +31,8 @@ _IDENTITY_FIELDS = {
     "client_reading_id",
     "metric_type",
 }
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/wearables", tags=["wearables"])
 
@@ -92,6 +95,30 @@ def _extra_payload(payload: WearableTelemetryRequest) -> Dict[str, Any]:
             continue
         extra[key] = value
     return extra
+
+
+def _feed_central(patient_id: str, frame: Dict[str, Any], stored: Optional[Dict[str, Any]]) -> None:
+    """Matriz de alertas → Central Operacional (ops_alerts). Nunca derruba a ingestão: falha só vira log."""
+    try:
+        from src.ops import central_store
+
+        if not central_store.matrix_alerts_enabled():
+            return
+        reading_ref = (stored or {}).get("reading_id") or frame.get("client_reading_id")
+        result = central_store.ingest_matrix_result(
+            patient_id,
+            frame.get("clinical_alerts"),
+            occurred_at=frame.get("timestamp") or None,
+            reading_ref=reading_ref,
+        )
+        if result.get("outcome"):
+            # Só códigos: regra, gravidade, desfecho e nível (sem paciente nem vitais).
+            logger.info(
+                "central_matrix rule=%s severity=%s outcome=%s level=%s",
+                result.get("rule_id"), result.get("severity"), result.get("outcome"), result.get("level"),
+            )
+    except Exception as exc:  # pragma: no cover - defensivo
+        logger.warning("central_matrix falhou (%s); leitura aceita normalmente", type(exc).__name__)
 
 
 def _ingest_one(
@@ -158,6 +185,8 @@ def _ingest_one(
             device_label=payload.device_label,
             reported_patient_id=reported_patient_id,
         )
+        if status == "accepted":
+            _feed_central(patient_id, frame, stored)
         return stored, status, None
     except DurableStoreUnavailable:
         raise

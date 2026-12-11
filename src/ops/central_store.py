@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ from src.ops.operational_patients import (
 logger = logging.getLogger(__name__)
 
 MIGRATION_NAME = "010_central_operacional.sql"
+MATRIX_OCCURRENCES_MIGRATION = "012_ops_matrix_occurrences.sql"
 ALERT_STATUSES = ("NEW", "IN_REVIEW", "AWAITING_RT", "ESCALATED", "CLOSED")
 RISK_LEVELS = ("LOW", "MODERATE", "HIGH", "CRITICAL")
 HOSPITALIZATION_STATUSES = ("HOSPITALIZED", "DISCHARGED")
@@ -119,17 +121,17 @@ def _dialect(engine) -> str:
 # --------------------------------------------------------------------------- schema
 
 
-def migration_sql_path() -> Path:
+def migration_sql_path(name: str = MIGRATION_NAME) -> Path:
     here = Path(__file__).resolve()
     for candidate in (
-        here.parents[2] / "saude_responsiva_secure" / "migrations" / MIGRATION_NAME,
-        here.parents[2] / "migrations" / MIGRATION_NAME,
-        Path.cwd() / "migrations" / MIGRATION_NAME,
-        Path.cwd() / "saude_responsiva_secure" / "migrations" / MIGRATION_NAME,
+        here.parents[2] / "saude_responsiva_secure" / "migrations" / name,
+        here.parents[2] / "migrations" / name,
+        Path.cwd() / "migrations" / name,
+        Path.cwd() / "saude_responsiva_secure" / "migrations" / name,
     ):
         if candidate.is_file():
             return candidate
-    raise FileNotFoundError(MIGRATION_NAME)
+    raise FileNotFoundError(name)
 
 
 def _split_sql(sql: str) -> List[str]:
@@ -157,17 +159,18 @@ def _to_sqlite(stmt: str) -> str:
 
 
 def apply_schema(engine=None, *, confirm: bool = False) -> str:
-    """Cria as tabelas da 010. Em Postgres exige ``confirm=True`` (nunca no boot)."""
+    """Cria as tabelas da 010 e da 012 (ocorrências da matriz). Em Postgres exige ``confirm=True`` (nunca no boot)."""
     from sqlalchemy import text
 
     engine = engine or _engine()
     dialect = _dialect(engine)
     if dialect != "sqlite" and not confirm:
-        raise OperationalDbUnavailable("Migração 010 só com confirmação explícita.")
-    sql = migration_sql_path().read_text(encoding="utf-8")
-    with engine.begin() as conn:
-        for stmt in _split_sql(sql):
-            conn.execute(text(_to_sqlite(stmt) if dialect == "sqlite" else stmt))
+        raise OperationalDbUnavailable("Migrações 010/012 só com confirmação explícita.")
+    for name in (MIGRATION_NAME, MATRIX_OCCURRENCES_MIGRATION):
+        sql = migration_sql_path(name).read_text(encoding="utf-8")
+        with engine.begin() as conn:
+            for stmt in _split_sql(sql):
+                conn.execute(text(_to_sqlite(stmt) if dialect == "sqlite" else stmt))
     return dialect
 
 
@@ -183,6 +186,13 @@ def schema_ready(engine=None) -> bool:
     )
     with engine.connect() as conn:
         return conn.execute(text(query)).fetchone() is not None
+
+
+def matrix_schema_ready(engine=None) -> bool:
+    """012 aplicada (histórico de ocorrências da matriz)."""
+    engine = engine or _engine()
+    with engine.connect() as conn:
+        return _table_exists(conn, "ops_matrix_occurrences")
 
 
 # --------------------------------------------------------------------------- escrita rastreável
@@ -258,23 +268,30 @@ def record_alert(data: Dict[str, Any], *, actor: str, source: str, seed_tag: Opt
                 return {"alert_id": existing[0], "created": False}
         if conn.execute(text("SELECT 1 FROM ops_alerts WHERE alert_id=:id"), {"id": alert_id}).fetchone():
             raise CentralConflict("alert_id já existe")
-        conn.execute(
-            text(
-                "INSERT INTO ops_alerts (alert_id, patient_id, municipality_id, ubs_id, microarea_id, alert_level, alert_type, "
-                "display_name, risk_level, status, responsible_role, occurred_at, received_at, nurse_conduct_deadline_at, closed_at, "
-                "source, source_ref, engine_version, seed_tag, version, created_by, created_at, updated_at) VALUES "
-                "(:id, :pid, :mun, :ubs, :micro, :lvl, :type, :name, :risk, :status, :role, :occ, :rec, :dl, :closed, "
-                ":source, :sref, :ever, :seed, 1, :actor, :now, :now)"
-            ),
-            {"id": alert_id, "pid": patient_id, "mun": mun, "ubs": ubs, "micro": micro, "lvl": level, "type": alert_type,
-             "name": display_name, "risk": risk, "status": status, "role": role, "occ": _iso(occurred), "rec": _iso(received),
-             "dl": _iso(deadline), "closed": _iso(closed), "source": source, "sref": source_ref,
-             "ever": data.get("engine_version"), "seed": seed_tag, "actor": actor, "now": _iso(now)},
-        )
+        _insert_alert(conn, {
+            "id": alert_id, "pid": patient_id, "mun": mun, "ubs": ubs, "micro": micro, "lvl": level, "type": alert_type,
+            "name": display_name, "risk": risk, "status": status, "role": role, "occ": _iso(occurred), "rec": _iso(received),
+            "dl": _iso(deadline), "closed": _iso(closed), "source": source, "sref": source_ref,
+            "ever": data.get("engine_version"), "seed": seed_tag, "actor": actor, "now": _iso(now)})
         _event(conn, "ALERT", alert_id, "ALERT_RECORDED", actor, source, seed_tag, received)
         if status == "CLOSED":
             _event(conn, "ALERT", alert_id, "ALERT_CLOSED", actor, source, seed_tag, closed)
     return {"alert_id": alert_id, "created": True}
+
+
+def _insert_alert(conn, values: Dict[str, Any]) -> None:
+    from sqlalchemy import text
+
+    conn.execute(
+        text(
+            "INSERT INTO ops_alerts (alert_id, patient_id, municipality_id, ubs_id, microarea_id, alert_level, alert_type, "
+            "display_name, risk_level, status, responsible_role, occurred_at, received_at, nurse_conduct_deadline_at, closed_at, "
+            "source, source_ref, engine_version, seed_tag, version, created_by, created_at, updated_at) VALUES "
+            "(:id, :pid, :mun, :ubs, :micro, :lvl, :type, :name, :risk, :status, :role, :occ, :rec, :dl, :closed, "
+            ":source, :sref, :ever, :seed, 1, :actor, :now, :now)"
+        ),
+        values,
+    )
 
 
 def alert_from_matrix(patient_id: str, territory: Dict[str, str], matrix: Dict[str, Any], *, occurred_at: Any,
@@ -294,12 +311,222 @@ def alert_from_matrix(patient_id: str, territory: Dict[str, str], matrix: Dict[s
     except Exception:  # catálogo indisponível: sem nome, mas com a regra
         catalog = {}
     rule = catalog.get(rule_id, {})
-    level = SEVERITY_LEVEL[rule.get("severity", severity)]
+    # Gravidade final da leitura (pode subir pelo fluxo de cuidado) nunca fica abaixo da do catálogo.
+    level = max(SEVERITY_LEVEL.get(rule.get("severity"), 0), SEVERITY_LEVEL[severity])
     return {
         "patient_id": patient_id, **territory, "alert_level": level, "alert_type": rule_id,
         "display_name": rule.get("name"), "occurred_at": occurred_at, "status": "NEW",
         "responsible_role": "NURSE", "source_ref": reading_ref, "engine_version": matrix.get("matrix_version"),
     }
+
+
+# --------------------------------------------------------------------------- matriz → Central (ingest dos relógios)
+#
+# Política aprovada pelo Leandro em 11/12/2026 (docs/engineering/CENTRAL_OPERACIONAL_CORE.md):
+#   critico  → alerta nível 3 na hora (prazo no mesmo dia);
+#   moderado → alerta nível 2 (48 h), salvo quando o filtro de falso positivo da matriz marca a leitura: só histórico;
+#   leve     → só histórico; vira alerta nível 1 (7 dias) na 3ª vez da mesma regra em 7 dias no mesmo paciente;
+#   none     → nada.
+# Só regra da matriz (rule hit) abre alerta; predição do modelo, escore ou fluxo sozinhos nunca abrem.
+# No máximo um alerta aberto por paciente + regra: ocorrências novas entram na timeline (ops_record_events) e o
+# nível só sobe (nunca desce sozinho). SLA de decisão da Enfermeira continua 2 h a partir do recebimento.
+
+MATRIX_ACTOR = "core:alert_matrix"
+MATRIX_SOURCE = "ALERT_MATRIX"
+LEVE_REPEAT_THRESHOLD = 3
+LEVE_REPEAT_WINDOW = timedelta(days=7)
+_SEVERITY_RANK = {"leve": 1, "moderado": 2, "critico": 3}
+
+
+def matrix_alerts_enabled() -> bool:
+    """Chave de desligamento sem deploy de código: ``CENTRAL_MATRIX_ALERTS=off``."""
+    return os.getenv("CENTRAL_MATRIX_ALERTS", "on").strip().lower() not in ("off", "0", "false", "no")
+
+
+def _matched_hits(ca: Dict[str, Any]) -> List[Dict[str, Any]]:
+    hits = ca.get("rule_hits") or []
+    if not isinstance(hits, list):
+        return []
+    return [h for h in hits if isinstance(h, dict) and h.get("rule_id") and h.get("matched", True)
+            and h.get("severity") in SEVERITY_LEVEL]
+
+
+def matrix_decision(clinical_alerts: Any) -> Dict[str, Any]:
+    """Aplica a política à saída da matriz (``clinical_alerts`` do ingest). Puro: não toca no banco.
+
+    ``action``: ``alert`` (nível já definido), ``leve`` (histórico; nível 1 só na 3ª ocorrência em 7 dias),
+    ``history_fp`` (histórico marcado pelo filtro de falso positivo) ou ``ignore``.
+    """
+    ca = clinical_alerts if isinstance(clinical_alerts, dict) else {}
+    hits = _matched_hits(ca)
+    rule_id = ca.get("primary_rule_id")
+    severity = str(ca.get("severity") or "none")
+    filtered = bool(ca.get("is_false_positive")) or str(ca.get("decision") or "").startswith("suppressed")
+    base: Dict[str, Any] = {"rule_id": None, "severity": severity, "level": None}
+    if not hits:
+        # Sem disparo de regra: ML, escore, doença ou fluxo sozinhos não abrem alerta.
+        return {**base, "action": "ignore", "reason": "sem_regra_da_matriz"}
+    if not rule_id or not ca.get("is_true_alert"):
+        if filtered:  # a matriz segurou a leitura (falso positivo / qualidade): fica no histórico
+            best = max(hits, key=lambda h: _SEVERITY_RANK[h["severity"]])
+            return {**base, "rule_id": best["rule_id"], "severity": best["severity"], "action": "history_fp",
+                    "reason": "filtro_falso_positivo"}
+        return {**base, "action": "ignore", "reason": "matriz_sem_alerta"}
+    if not any(h["rule_id"] == rule_id for h in hits):
+        return {**base, "action": "ignore", "reason": "regra_principal_sem_disparo"}
+    if severity not in SEVERITY_LEVEL:
+        return {**base, "action": "ignore", "reason": "severidade_none"}
+    base["rule_id"] = rule_id
+    if severity == "critico":
+        return {**base, "action": "alert", "level": 3, "reason": "critico"}
+    if filtered:
+        return {**base, "action": "history_fp", "reason": "filtro_falso_positivo"}
+    if severity == "moderado":
+        return {**base, "action": "alert", "level": 2, "reason": "moderado"}
+    return {**base, "action": "leve", "reason": "leve"}
+
+
+def _utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc)
+
+
+def _safe_ref(value: Any) -> Optional[str]:
+    try:
+        return _id(value, "reading_ref", required=False)
+    except CentralValidationError:
+        return None
+
+
+def _enrollment_territory(conn, patient_id: str) -> Optional[Dict[str, str]]:
+    from sqlalchemy import text
+
+    if not _table_exists(conn, "enrollments"):
+        return None
+    row = conn.execute(text("SELECT municipality_id, ubs_id, microarea_id FROM enrollments WHERE patient_id=:p"),
+                       {"p": patient_id}).mappings().fetchone()
+    if not row:
+        return None
+    territory = {k: (row[k] or "").strip() for k in ("municipality_id", "ubs_id", "microarea_id")}
+    return territory if all(territory.values()) else None
+
+
+def ingest_matrix_result(patient_id: str, clinical_alerts: Any, *, occurred_at: Any = None, received_at: Any = None,
+                         reading_ref: Optional[str] = None, seed_tag: Optional[str] = None, engine=None) -> Dict[str, Any]:
+    """Liga a saída da matriz de uma leitura recém-aceita à Central (``ops_alerts`` + ``ops_matrix_occurrences``).
+
+    ``occurred_at`` = horário da leitura (janela dos 7 dias); ``received_at`` = recebimento no Core (SLA de 2 h e
+    prazo por nível). Idempotente por (paciente, regra, reading_ref). Quem chama deve engolir exceções.
+    """
+    from sqlalchemy import text
+
+    decision = matrix_decision(clinical_alerts)
+    result: Dict[str, Any] = {**decision, "outcome": None, "alert_id": None}
+    if decision["action"] == "ignore":
+        return result
+    engine = engine or get_engine()
+    if engine is None:
+        result["outcome"] = "SKIPPED_NO_DB"
+        return result
+    pid = _id(patient_id, "patient_id")
+    rule_id = decision["rule_id"]
+    severity = decision["severity"]
+    now = utcnow()
+    at = _utc(_ts(occurred_at, "occurred_at", required=False) or now)
+    received = _utc(_ts(received_at, "received_at", required=False) or now)
+    ref = _safe_ref(reading_ref)
+    ca = clinical_alerts if isinstance(clinical_alerts, dict) else {}
+    with engine.begin() as conn:
+        if _dialect(engine) == "postgresql":
+            # Nunca segurar a ingestão: espera curta por trava/consulta e serialização por paciente + regra.
+            conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+            conn.execute(text("SET LOCAL statement_timeout = '3s'"))
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"ops_matrix:{pid}:{rule_id}"})
+        if not (_table_exists(conn, "ops_matrix_occurrences") and _table_exists(conn, "ops_alerts")):
+            result["outcome"] = "SKIPPED_NO_SCHEMA"
+            return result
+        if ref and conn.execute(
+            text("SELECT 1 FROM ops_matrix_occurrences WHERE patient_id=:p AND rule_id=:r AND reading_ref=:ref"),
+            {"p": pid, "r": rule_id, "ref": ref},
+        ).fetchone():
+            result["outcome"] = "DUPLICATE_READING"
+            return result
+        open_alert = conn.execute(
+            text("SELECT alert_id, alert_level FROM ops_alerts WHERE source=:s AND patient_id=:p AND alert_type=:r "
+                 "AND status <> 'CLOSED' ORDER BY received_at DESC, alert_id ASC LIMIT 1"),
+            {"s": MATRIX_SOURCE, "p": pid, "r": rule_id},
+        ).mappings().fetchone()
+
+        counted = decision["action"] == "leve"
+        want: Optional[int] = decision["level"]
+        earlier: List[Dict[str, Any]] = []
+        outcome = "HISTORY"
+        if decision["action"] == "history_fp":
+            outcome = "HISTORY_FALSE_POSITIVE"
+        elif decision["action"] == "leve":
+            if open_alert is not None:
+                want = 1  # alerta já aberto para a regra: a ocorrência entra na timeline
+            else:
+                # Leves ainda não consumidas por um alerta (alert_id nulo) dentro dos 7 dias desta leitura.
+                rows = conn.execute(
+                    text("SELECT occurrence_id, occurred_at FROM ops_matrix_occurrences WHERE patient_id=:p AND rule_id=:r "
+                         "AND counted = :t AND alert_id IS NULL ORDER BY occurred_at DESC LIMIT 200"),
+                    {"p": pid, "r": rule_id, "t": True},
+                ).mappings().fetchall()
+                start = at - LEVE_REPEAT_WINDOW
+                earlier = [dict(r, at=_utc(_ts(r["occurred_at"], "occurred_at"))) for r in rows]
+                earlier = [r for r in earlier if start <= r["at"] <= at]
+                if len(earlier) + 1 >= LEVE_REPEAT_THRESHOLD:
+                    want = 1
+                else:
+                    earlier = []
+
+        alert_id: Optional[str] = None
+        if want:
+            if open_alert is not None:
+                alert_id = open_alert["alert_id"]
+                _event(conn, "ALERT", alert_id, "ALERT_MATRIX_REPEAT", MATRIX_ACTOR, MATRIX_SOURCE, seed_tag, at)
+                if want > int(open_alert["alert_level"]):
+                    conn.execute(
+                        text("UPDATE ops_alerts SET alert_level=:lvl, received_at=:rec, nurse_conduct_deadline_at=:dl, "
+                             "version=version+1, updated_at=:now WHERE alert_id=:id"),
+                        {"lvl": want, "rec": _iso(received), "dl": _iso(received + NURSE_DECISION_SLA),
+                         "now": _iso(now), "id": alert_id},
+                    )
+                    _event(conn, "ALERT", alert_id, "ALERT_LEVEL_RAISED", MATRIX_ACTOR, MATRIX_SOURCE, seed_tag, received)
+                outcome = "ALERT_UPDATED"
+            else:
+                territory = _enrollment_territory(conn, pid)
+                if territory is None:
+                    outcome = "NO_TERRITORY"  # sem município/UBS/microárea a Central não tem onde mostrar
+                    alert_id = None
+                else:
+                    payload = alert_from_matrix(pid, territory, {"primary_rule_id": rule_id, "severity": severity,
+                                                                 "matrix_version": ca.get("matrix_version")},
+                                                occurred_at=at, reading_ref=ref) or {}
+                    alert_id = f"alt_{uuid.uuid4().hex[:20]}"
+                    first_at = min([r["at"] for r in earlier] + [at])
+                    _insert_alert(conn, {
+                        "id": alert_id, "pid": pid, "mun": territory["municipality_id"], "ubs": territory["ubs_id"],
+                        "micro": territory["microarea_id"], "lvl": want, "type": rule_id,
+                        "name": payload.get("display_name"), "risk": None, "status": "NEW", "role": "NURSE",
+                        "occ": _iso(first_at), "rec": _iso(received), "dl": _iso(received + NURSE_DECISION_SLA),
+                        "closed": None, "source": MATRIX_SOURCE, "sref": f"mtx:{alert_id}",
+                        "ever": payload.get("engine_version"), "seed": seed_tag, "actor": MATRIX_ACTOR, "now": _iso(now)})
+                    for prev in sorted(earlier, key=lambda r: r["at"]):
+                        _event(conn, "ALERT", alert_id, "ALERT_MATRIX_REPEAT", MATRIX_ACTOR, MATRIX_SOURCE, seed_tag, prev["at"])
+                        conn.execute(text("UPDATE ops_matrix_occurrences SET alert_id=:a WHERE occurrence_id=:o"),
+                                     {"a": alert_id, "o": prev["occurrence_id"]})
+                    _event(conn, "ALERT", alert_id, "ALERT_RECORDED", MATRIX_ACTOR, MATRIX_SOURCE, seed_tag, received)
+                    outcome = "ALERT_OPENED"
+        conn.execute(
+            text("INSERT INTO ops_matrix_occurrences (occurrence_id, patient_id, rule_id, severity, outcome, counted, alert_id, "
+                 "reading_ref, matrix_version, seed_tag, occurred_at, created_at) VALUES (:id, :p, :r, :sev, :out, :c, :a, "
+                 ":ref, :ver, :seed, :at, :now)"),
+            {"id": f"mo_{uuid.uuid4().hex[:24]}", "p": pid, "r": rule_id, "sev": severity, "out": outcome, "c": counted,
+             "a": alert_id, "ref": ref, "ver": ca.get("matrix_version"), "seed": seed_tag, "at": _iso(at), "now": _iso(now)},
+        )
+    result.update(outcome=outcome, alert_id=alert_id, level=want)
+    return result
 
 
 def record_transition(hospitalization_id: str, data: Dict[str, Any], *, actor: str, source: str, seed_tag: Optional[str] = None,
