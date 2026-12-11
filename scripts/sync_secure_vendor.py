@@ -60,6 +60,8 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "operational_patients.py",
         "patients_routes.py",
         "visits_routes.py",
+        "central_store.py",
+        "central_routes.py",
         "live_devices.py",
         "device_registry.py",
         "device_detail.py",
