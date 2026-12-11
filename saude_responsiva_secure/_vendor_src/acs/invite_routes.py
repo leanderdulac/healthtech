@@ -93,6 +93,20 @@ def admin_list_acs_web_access(principal: str = Depends(require_scope("admin"))):
     return JSONResponse(data, headers=NO_STORE)
 
 
+class WebAccessLookup(Strict):
+    email: str = Field(..., min_length=6, max_length=254)
+
+
+@router.post("/web-access/lookup")
+def admin_lookup_acs_web_access(body: WebAccessLookup, principal: str = Depends(require_scope("admin"))):
+    """1º login na Hygia Web: convite em aberto (um território) do e-mail VERIFICADO da sessão. Sem nome/subject."""
+    try:
+        data = invites.web_access_lookup(body.email)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return JSONResponse(data, headers=NO_STORE)
+
+
 @router.get("")
 def admin_list_acs_invites(
     status: Literal["PENDING", "ACCEPTED", "REVOKED", "EXPIRED"] | None = Query(default=None),

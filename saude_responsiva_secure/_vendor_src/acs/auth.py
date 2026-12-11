@@ -121,16 +121,22 @@ def get_acs_principal(request: Request) -> AcsPrincipal:
     if not sub:
         raise _unauthorized("ACS_TOKEN_INVALID")
     actor_ref = actor_ref_for_subject(sub)
-    if not has_acs_role(claims, cfg):
+    from src.acs import invites, store
+
+    role_ok = has_acs_role(claims, cfg)
+    assignments = store.load_assignments(actor_ref) if role_ok else ()
+    if not role_ok or not assignments:
+        # Acesso garantido no 1º login: conta nova (ex.: Google) com o MESMO e-mail VERIFICADO de um convite em
+        # aberto é vinculada agora (e-mail lido do Auth0, nunca do aparelho). Sem convite = negação de sempre.
+        if invites.claim_identity_by_email(sub, actor_ref):
+            role_ok = True
+            assignments = store.load_assignments(actor_ref)
+    if not role_ok:
         _audit_denied(actor_ref, "auth.role_missing")
         raise _forbidden("ACS_ROLE_REQUIRED")
-    from src.acs import store
-
-    assignments = store.load_assignments(actor_ref)
     if not assignments:
         _audit_denied(actor_ref, "auth.no_assignment")
         raise _forbidden("ACS_ASSIGNMENT_REQUIRED")
-    from src.acs import invites
 
     try:
         denied = invites.login_gate(actor_ref)

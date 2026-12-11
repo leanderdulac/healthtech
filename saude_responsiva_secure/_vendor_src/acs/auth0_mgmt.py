@@ -71,6 +71,15 @@ class Auth0User:
 
 
 @dataclass(frozen=True)
+class Auth0Profile:
+    """Só o necessário para o vínculo do 1º login: e-mail e se o Auth0 o considera verificado."""
+
+    user_id: str
+    email: str
+    email_verified: bool
+
+
+@dataclass(frozen=True)
 class MgmtConfig:
     domain: str
     client_id: str
@@ -110,6 +119,7 @@ class Auth0Directory(Protocol):
     def remove_acs_role(self, user_id: str) -> None: ...
     def password_ticket(self, user_id: str, ttl_seconds: int) -> str: ...
     def send_password_email(self, email: str) -> None: ...
+    def get_profile(self, user_id: str) -> Auth0Profile | None: ...
 
 
 def _random_password() -> str:
@@ -223,6 +233,22 @@ class HttpAuth0Directory:
         if not ticket.startswith("https://"):
             raise Auth0MgmtError("ACS_INVITE_AUTH0_FAILED")
         return ticket
+
+    def get_profile(self, user_id: str) -> Auth0Profile | None:
+        """E-mail + email_verified da conta (fonte autoritativa: Auth0). 404 = None."""
+        try:
+            raw = self._call("GET", f"users/{quote(user_id, safe='')}", params={"fields": "user_id,email,email_verified", "include_fields": "true"})
+        except Auth0MgmtError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        if not isinstance(raw, dict):
+            return None
+        return Auth0Profile(
+            user_id=str(raw.get("user_id") or user_id),
+            email=str(raw.get("email") or ""),
+            email_verified=raw.get("email_verified") is True,
+        )
 
     def send_password_email(self, email: str) -> None:
         """Pede ao Auth0 o e-mail de definição de senha (só com ACS_INVITE_EMAIL_DELIVERY=true)."""
