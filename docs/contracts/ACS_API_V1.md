@@ -48,16 +48,38 @@ Erros: 401 `ACS_BEARER_REQUIRED` / `ACS_TOKEN_INVALID`; 403 `ACS_ROLE_REQUIRED` 
 | POST | `/api/v1/acs/visits/{id}/complete` | `→ COMPLETED` com `outcome` + relatório mínimo |
 | POST | `/api/v1/acs/device-installations` | Vínculo VE30↔paciente com permissão `acs` (sem chave admin) |
 | GET | `/api/v1/acs/device-installations/{id}` | Confirmação da primeira leitura (`AWAITING_FIRST_READING` / `CONFIRMED`), sem sinais vitais |
+| GET | `/api/v1/acs/hospitalizations?patient_id&limit&offset` | Episódios de internação da(s) microárea(s) |
+| POST | `/api/v1/acs/hospitalizations` | Registrar internação (paciente da lotação; um episódio aberto por paciente) |
+| POST | `/api/v1/acs/hospitalizations/{id}/discharge` | `HOSPITALIZED → DISCHARGED` com estado, sintomas, AC e medicamentos informados |
+| GET | `/api/v1/acs/professionals?limit&offset` | Equipe da(s) UBS da lotação (vínculo informativo; CPF mascarado) |
+| POST | `/api/v1/acs/professionals` | Cadastrar profissional como vínculo informativo (sem login) |
+| PATCH | `/api/v1/acs/professionals/{id}` | Atualização; `If-Match: "{version}"`; CPF e UBS não mudam |
 | PUT | `/api/v1/admin/acs/assignments` | Admin (`X-API-Key` com `admin`): define a lotação de um `sub` |
 | GET/POST | `/api/v1/admin/acs/invites…` | Admin: convites (cadastro por indicação), atrás de `ACS_INVITES_ENABLED`. Ver `docs/ACS_CONVITES.md` |
 
 Instalação: o ACS **não** toma um relógio já vinculado a outro paciente (409 `ACS_DEVICE_BOUND_TO_OTHER_PATIENT`); isso continua exigindo admin. O vínculo usa `device_patient_overrides` (mesmo mecanismo da ingestão).
+
+Internação/alta: escopo = microárea do paciente. A alta **não** cria transição nem plano de cuidado e
+**não** aceita score de risco calculado no tablet (avaliação oficial é do backend); o episódio
+`DISCHARGED` é o insumo da frente de transições de cuidado. Erros: 409 `ACS_HOSPITALIZATION_ALREADY_OPEN`,
+409 `ACS_HOSPITALIZATION_STATE_CONFLICT`, 404 `ACS_HOSPITALIZATION_NOT_FOUND`.
+
+Profissionais (decisão de 11/12/2026): o ACS **não** cria profissionais com acesso. Conta, papel `acs`,
+capabilities e lotação continuam só por convite (`acs_invites` / Identity com `acs:invite:manage`).
+O cadastro do tablet é um **vínculo informativo** da equipe da UBS (`kind: INFORMATIONAL_LINK`,
+`access_granted: false`): não cria usuário no Auth0, convite, atribuição nem capability. CPF guardado
+cifrado, deduplicado por índice cego na UBS e devolvido só mascarado. Erros: 409 `ACS_PROFESSIONAL_DUPLICATE`,
+409 `ACS_PROFESSIONAL_VERSION_CONFLICT`, 403 `ACS_TERRITORY_FORBIDDEN`.
 
 ## 4. Dados
 
 Migração `saude_responsiva_secure/migrations/007_acs_core.sql` (aditiva, **não aplicada**):
 `enrollments.microarea_id`, `enrollments.registry_version`, e as tabelas `acs_assignments`,
 `acs_idempotency`, `acs_audit_events`, `acs_visits`, `acs_device_installations`.
+
+Migração `saude_responsiva_secure/migrations/011_acs_hospitalizations_professionals.sql` (aditiva, idempotente;
+aplicar com `scripts/apply_acs_records_migration.py`, backup antes): `acs_hospitalizations` e `acs_team_professionals`.
+O número 010 fica reservado para a frente de alertas/planos/transições.
 
 ## 5. Configuração (não executada; fazer só com OK do Leandro)
 
