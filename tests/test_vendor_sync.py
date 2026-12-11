@@ -18,6 +18,7 @@ VENDORED_OPS = (
     "timestamps.py",
     "operational_patients.py",
     "patients_routes.py",
+    "visits_routes.py",
     "live_devices.py",
     "device_registry.py",
     "device_detail.py",
@@ -75,6 +76,7 @@ application = create_app()
 openapi_paths = set((application.openapi() or {}).get("paths") or {})
 assert "/api/v1/patients" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/patients/{patient_id}" in openapi_paths, sorted(openapi_paths)
+assert "/api/v1/visits" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/wearables/ingest" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/ops/devices/{device_id}" in openapi_paths, sorted(openapi_paths)
 
