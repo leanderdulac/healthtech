@@ -324,3 +324,33 @@ def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag, invites_flag):
     assert result.returncode == 0, result.stderr or result.stdout
     assert "secure-image-acs-ok" in result.stdout
     assert "src.acs indisponível" not in (result.stderr or "")
+
+
+_MATRIX_CATALOG_SMOKE = r"""
+from src.clinical_intelligence.alert_matrix_rules import rules_catalog
+
+rules = {r["rule_id"]: r for r in rules_catalog()}
+assert rules["n2u_034"]["severity"] == "critico", rules["n2u_034"]
+assert rules["n2u_031"]["severity"] == "moderado", rules["n2u_031"]
+assert rules["n2u_030"]["severity"] == "leve", rules["n2u_030"]
+assert not rules["n2u_034"]["name"].startswith("Possível padrão clínico"), rules["n2u_034"]["name"]
+print("secure-image-matrix-ok")
+"""
+
+
+def test_secure_image_ships_matrix_catalog(tmp_path):
+    """Layout do Dockerfile (src + data em /app, cwd /app): a matriz usa o catálogo real, não o padrão leve."""
+    app_root = tmp_path / "app"
+    shutil.copytree(VENDOR, app_root / "src")
+    shutil.copytree(ROOT / "saude_responsiva_secure" / "_vendor_data", app_root / "data")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(app_root)
+    result = subprocess.run(
+        [sys.executable, "-c", _MATRIX_CATALOG_SMOKE],
+        cwd=str(app_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "secure-image-matrix-ok" in (result.stdout or "")

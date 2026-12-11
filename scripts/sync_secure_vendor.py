@@ -91,6 +91,9 @@ DATA_DST_ROOT = ROOT / "saude_responsiva_secure" / "_vendor_data"
 VENDOR_DATA: dict[str, tuple[str, str]] = {
     # destino (relativo a _vendor_data) → (diretório fonte relativo a ROOT, glob)
     "clinical_rag/corpus": ("data/clinical_rag/corpus", "*.md"),
+    # Catálogo Next2U (158 bases: gravidade/estrelas e nomes). Sem ele a matriz cai no padrão
+    # "leve" + nome genérico em todas as regras. Só regras clínicas; nenhum dado de paciente.
+    "models": ("data/models", "next2u_expanded_matrix.json"),
 }
 
 # Guard-rail: estes módulos existem no monorepo e NÃO devem ir para a imagem.
