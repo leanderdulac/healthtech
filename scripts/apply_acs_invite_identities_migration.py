@@ -7,7 +7,7 @@ com backup antes (mesmo procedimento da 009).
 
     ACS_INVITE_IDENTITIES_MIGRATION_CONFIRM=yes \\
     DATABASE_URL="$DATABASE_URL" \\
-    python scripts/apply_acs_invites_migration.py
+    python scripts/apply_acs_invite_identities_migration.py
 """
 
 from __future__ import annotations
