@@ -109,3 +109,39 @@ def test_fail_closed_without_territory_and_without_db():
 def test_list_visits_function_scopes(visits_db):
     items, total = list_visits([TerritoryScope("mun-b")])
     assert total == 1 and items[0]["visit_id"] == "VIS-4"
+
+
+def test_encrypted_display_name_is_opened_like_patients_and_central(visits_db, monkeypatch):
+    import base64
+    import os as _os
+    import sys
+    from pathlib import Path
+
+    secure = Path(__file__).resolve().parents[1] / "saude_responsiva_secure"
+    if str(secure) not in sys.path:
+        sys.path.insert(0, str(secure))
+    from app.security import field_crypto
+
+    monkeypatch.setenv("FIELD_ENCRYPTION_KEY", base64.b64encode(_os.urandom(32)).decode())
+    monkeypatch.setenv("FIELD_ENCRYPTION_KEY_ID", "v1")
+    monkeypatch.setenv("FIELD_BLIND_INDEX_KEY", base64.b64encode(_os.urandom(32)).decode())
+    monkeypatch.delenv("FIELD_ENCRYPTION_KEYS", raising=False)
+    monkeypatch.delenv("FIELD_ENCRYPTION_KMS_KEY", raising=False)
+    field_crypto.reset_cache()
+    try:
+        token = field_crypto.protect("Sintético cifrado", aad="enrollment.display_name")
+        assert token.startswith("enc1:")
+        with visits_db.begin() as conn:
+            conn.execute(text("UPDATE enrollments SET display_name = :t WHERE patient_id = 'PAT-A'"), {"t": token})
+        items, _ = list_visits([TerritoryScope("mun-a", "ubs-1", "ma-1")])
+        by_patient = {i["patient_id"]: i for i in items}
+        assert by_patient["PAT-A"]["patient"]["display_name"] == "Sintético cifrado"
+        res = client.get("/api/v1/visits?municipality_id=mun-a&ubs_id=ubs-1&microarea_id=ma-1", headers=READ_HEADERS)
+        assert res.status_code == 200 and "enc1:" not in res.text
+        # Token adulterado: falha fechado (503), nunca devolve o texto cifrado.
+        with visits_db.begin() as conn:
+            conn.execute(text("UPDATE enrollments SET display_name = :t WHERE patient_id = 'PAT-A'"), {"t": token[:-4] + "AAAA"})
+        bad = client.get("/api/v1/visits?municipality_id=mun-a&ubs_id=ubs-1&microarea_id=ma-1", headers=READ_HEADERS)
+        assert bad.status_code == 503 and "enc1:" not in bad.text
+    finally:
+        field_crypto.reset_cache()

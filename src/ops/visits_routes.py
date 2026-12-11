@@ -20,6 +20,7 @@ from src.ops.operational_patients import (
     InvalidTerritoryScope,
     OperationalDbUnavailable,
     TerritoryScope,
+    _open_enrollment_field,
     get_engine,
     parse_territory_scopes,
 )
@@ -71,7 +72,8 @@ def _row(row: Any) -> Dict[str, Any]:
     if m["patient_display_name"]:
         patient = {
             "patient_id": m["patient_id"],
-            "display_name": m["patient_display_name"],
+            # Cadastro pode estar cifrado (R8, enc1:): abre igual a GET /patients e às rotas da Central.
+            "display_name": _open_enrollment_field(m["patient_display_name"], "enrollment.display_name"),
             "programs": _programs(m["patient_programs"]),
             "is_demo": bool(m["patient_is_demo"]),
             "municipality_id": m["patient_municipality_id"],
