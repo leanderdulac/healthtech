@@ -207,10 +207,14 @@ from src.ops.dashboard_auth_routes import router as dashboard_auth_router
 from src.ops.dashboard_routes import router as dashboard_ops_router
 from src.ops.device_detail_routes import router as device_detail_router
 from src.ops.patients_routes import router as patients_router
+from src.ops.visits_routes import router as visits_router
+from src.ops.central_routes import router as central_router
 
 from app.api.device_patient_overrides import router as device_patient_overrides_router
 
 app.include_router(patients_router)
+app.include_router(visits_router)
+app.include_router(central_router)
 app.include_router(dashboard_ops_router)
 app.include_router(dashboard_auth_router)
 app.include_router(device_detail_router)
@@ -218,6 +222,9 @@ app.include_router(device_patient_overrides_router)
 from src.acs.routes import include_acs_routes  # noqa: E402
 
 include_acs_routes(app)  # só com ACS_API_ENABLED=true
+from src.acs.invite_routes import include_acs_invite_routes  # noqa: E402
+
+include_acs_invite_routes(app)  # só com ACS_INVITES_ENABLED=true (tela /dashboard/acs-convites.html)
 
 
 @app.get("/api/health")

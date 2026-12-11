@@ -256,6 +256,72 @@ def test_create_patient_requires_key_and_own_territory(acs_env):
     assert r.status_code == 422  # campos fora do contrato são recusados
 
 
+MIN_PATIENT = {"display_name": "Joana Fictícia", "municipality_id": "mun-a", "ubs_id": "ubs-1", "microarea_id": "ma-01"}
+
+
+def test_create_patient_with_only_name_and_territory(acs_env):
+    """Cadastro mínimo: sem telefone, cuidador, programas ou doenças (campos cadastrais opcionais)."""
+    client, engine = acs_env
+    r = client.post("/api/v1/acs/patients", json=MIN_PATIENT, headers=_h(idem="ACS-PATIENT_SAVE-MIN-01"))
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["display_name"] == "Joana Fictícia" and body["phone"] is None and body["caregiver_phone"] is None
+    assert _count(engine, "SELECT COUNT(*) FROM enrollments WHERE display_name = 'Joana Fictícia' AND phone IS NULL") == 1
+
+
+def test_create_patient_blank_optional_fields_become_null(acs_env):
+    client, _ = acs_env
+    payload = {**MIN_PATIENT, "phone": "", "caregiver_phone": "   ", "programs": [], "diseases": []}
+    r = client.post("/api/v1/acs/patients", json=payload, headers=_h(idem="ACS-PATIENT_SAVE-MIN-02"))
+    assert r.status_code == 201, r.text
+    assert r.json()["phone"] is None and r.json()["caregiver_phone"] is None
+    r = client.post("/api/v1/acs/patients", json={**MIN_PATIENT, "phone": None}, headers=_h(idem="ACS-PATIENT_SAVE-MIN-03"))
+    assert r.status_code == 201 and r.json()["phone"] is None
+
+
+def test_create_patient_phone_format_still_validated_when_filled(acs_env):
+    client, _ = acs_env
+    r = client.post("/api/v1/acs/patients", json={**MIN_PATIENT, "phone": "(31) 98888-1032"}, headers=_h(idem="ACS-PATIENT_SAVE-MIN-04"))
+    assert r.status_code == 201 and r.json()["phone"] == "31988881032"
+    for bad in ("123", "abc-defg-hij", "+55 31 9 8888 1032 0000 99"):
+        r = client.post("/api/v1/acs/patients", json={**MIN_PATIENT, "phone": bad}, headers=_h(idem="ACS-PATIENT_SAVE-MIN-05"))
+        assert r.status_code == 422, bad
+    for bad_name in ("", "   ", "A"):
+        r = client.post("/api/v1/acs/patients", json={**MIN_PATIENT, "display_name": bad_name}, headers=_h(idem="ACS-PATIENT_SAVE-MIN-06"))
+        assert r.status_code == 422, bad_name
+    r = client.post("/api/v1/acs/patients", json={k: v for k, v in MIN_PATIENT.items() if k != "microarea_id"}, headers=_h(idem="ACS-PATIENT_SAVE-MIN-07"))
+    assert r.status_code == 422  # território continua obrigatório (isolamento por lotação)
+
+
+def test_patch_blank_phone_clears_but_blank_name_is_rejected(acs_env):
+    client, _ = acs_env
+    r = client.patch("/api/v1/acs/patients/PAT-T2", json={"phone": ""}, headers=_h(idem="ACS-PATCH-MIN-01", **{"If-Match": '"1"'}))
+    assert r.status_code == 200 and r.json()["phone"] is None
+    r = client.patch("/api/v1/acs/patients/PAT-T2", json={"display_name": "  "}, headers=_h(idem="ACS-PATCH-MIN-02", **{"If-Match": '"2"'}))
+    assert r.status_code == 422
+
+
+def test_create_patient_fills_enrollments_id_when_column_exists(acs_env):
+    """Produção: enrollments.id TEXT NOT NULL sem DEFAULT — o cadastro precisa preenchê-lo."""
+    client, engine = acs_env
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE enrollments RENAME TO enrollments_sem_id"))
+        conn.execute(text(
+            "CREATE TABLE enrollments (id TEXT NOT NULL, patient_id TEXT PRIMARY KEY, display_name TEXT, phone TEXT, caregiver_phone TEXT, "
+            "programs TEXT, diseases TEXT, isolation_social INTEGER DEFAULT 0, is_demo INTEGER DEFAULT 0, "
+            "municipality_id TEXT, ubs_id TEXT, microarea_id TEXT, registry_version INTEGER NOT NULL DEFAULT 1, "
+            "created_at TEXT, updated_at TEXT)"
+        ))
+    store._ENROLLMENT_HAS_ID.clear()
+    try:
+        r = client.post("/api/v1/acs/patients", json=MIN_PATIENT, headers=_h(idem="ACS-PATIENT_SAVE-ID-01"))
+        assert r.status_code == 201, r.text
+        pid = r.json()["patient_id"]
+        assert _count(engine, "SELECT COUNT(*) FROM enrollments WHERE id = :p AND patient_id = :p", p=pid) == 1
+    finally:
+        store._ENROLLMENT_HAS_ID.clear()
+
+
 def test_patch_requires_if_match_and_detects_conflict(acs_env):
     client, _ = acs_env
     r = client.patch("/api/v1/acs/patients/PAT-T1", json={"phone": "5531988887777"}, headers=_h(idem="ACS-PATCH-00001"))

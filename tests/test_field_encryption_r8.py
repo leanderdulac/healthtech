@@ -430,6 +430,7 @@ def test_enrollment_backfill_and_read(tmp_path, encryption_on):
                     is_demo INTEGER DEFAULT 1,
                     municipality_id TEXT,
                     ubs_id TEXT,
+                    microarea_id TEXT,
                     created_at TEXT,
                     updated_at TEXT
                 )

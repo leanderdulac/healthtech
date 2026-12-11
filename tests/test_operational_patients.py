@@ -50,6 +50,7 @@ CREATE TABLE enrollments (
     is_demo INTEGER DEFAULT 0,
     municipality_id TEXT,
     ubs_id TEXT,
+    microarea_id TEXT,
     created_at TEXT,
     updated_at TEXT
 )
@@ -61,20 +62,20 @@ def enrollment_db(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'enrollments.db'}")
     rows = [
         # updated_at DESC: E, A, B, C, D — mixed allow-list + undefined territory
-        ("PAT-E", None, None, "2026-09-16T11:00:00"),
-        ("PAT-A", "mun-a", "ubs-1", "2026-09-16T10:00:00"),
-        ("PAT-B", "mun-a", "ubs-1", "2026-09-16T09:00:00"),
-        ("PAT-C", "mun-a", "ubs-2", "2026-09-16T08:00:00"),
-        ("PAT-D", "mun-b", "ubs-9", "2026-09-16T07:00:00"),
+        ("PAT-E", None, None, "2026-09-16T11:00:00", None),
+        ("PAT-A", "mun-a", "ubs-1", "2026-09-16T10:00:00", "ma-1"),
+        ("PAT-B", "mun-a", "ubs-1", "2026-09-16T09:00:00", "ma-2"),
+        ("PAT-C", "mun-a", "ubs-2", "2026-09-16T08:00:00", "ma-1"),
+        ("PAT-D", "mun-b", "ubs-9", "2026-09-16T07:00:00", "ma-1"),
     ]
     with engine.begin() as conn:
         conn.execute(text(_CREATE_SQL))
-        for pid, mun, ubs, updated in rows:
+        for pid, mun, ubs, updated, micro in rows:
             conn.execute(
                 text(
                     "INSERT INTO enrollments (patient_id, display_name, programs, diseases, "
-                    "municipality_id, ubs_id, created_at, updated_at) "
-                    "VALUES (:pid, :name, :programs, :diseases, :mun, :ubs, :ts, :ts)"
+                    "municipality_id, ubs_id, microarea_id, created_at, updated_at) "
+                    "VALUES (:pid, :name, :programs, :diseases, :mun, :ubs, :micro, :ts, :ts)"
                 ),
                 {
                     "pid": pid,
@@ -83,6 +84,7 @@ def enrollment_db(tmp_path):
                     "diseases": "[]",
                     "mun": mun,
                     "ubs": ubs,
+                    "micro": micro,
                     "ts": updated,
                 },
             )
@@ -372,3 +374,55 @@ def test_devices_patient_id_filters_before_pagination():
     assert http_body["counts"]["total"] == 3
     assert {d["patient_id"] for d in http_body["devices"]} == {"PAT-KEEP"}
     clear_all()
+
+
+# ------------------------------------------------------------------ escopo por microárea
+
+
+def test_parse_territory_scopes_microarea_pairing():
+    scopes = parse_territory_scopes(
+        municipality_id=["mun-a", "mun-a"], ubs_id=["ubs-1", "ubs-2"], microarea_id=["ma-1"]
+    )
+    assert scopes == [TerritoryScope("mun-a", "ubs-1", "ma-1"), TerritoryScope("mun-a", "ubs-2")]
+    # microárea vazia no índice = UBS inteira; microárea sem UBS é recusada (nunca vira escopo municipal).
+    assert parse_territory_scopes(municipality_id=["mun-a"], ubs_id=["ubs-1"], microarea_id=[""]) == [
+        TerritoryScope("mun-a", "ubs-1")
+    ]
+    with pytest.raises(InvalidTerritoryScope):
+        parse_territory_scopes(municipality_id=["mun-a"], ubs_id=[], microarea_id=["ma-1"])
+    with pytest.raises(InvalidTerritoryScope):
+        parse_territory_scopes(municipality_id=["mun-a", "mun-b"], ubs_id=["ubs-1"], microarea_id=["ma-1", "ma-2"])
+    with pytest.raises(InvalidTerritoryScope):
+        TerritoryScope("mun-a", None, "ma-1")
+
+
+def test_microarea_scope_filters_before_page_and_returns_microarea(enrollment_db):
+    patients, total = op.list_patients(
+        limit=50,
+        offset=0,
+        territories=[TerritoryScope("mun-a", "ubs-1", "ma-1")],
+        require_defined_territory=True,
+        fail_closed_without_constraint=True,
+    )
+    assert total == 1
+    assert [p["patient_id"] for p in patients] == ["PAT-A"]
+    assert patients[0]["microarea_id"] == "ma-1"
+    # outra microárea da mesma UBS e microárea homônima em outra UBS não vazam
+    none, total_none = op.list_patients(
+        limit=50, offset=0, territories=[TerritoryScope("mun-a", "ubs-1", "ma-9")],
+        require_defined_territory=True, fail_closed_without_constraint=True,
+    )
+    assert (none, total_none) == ([], 0)
+    assert op.get_patient("PAT-B")["microarea_id"] == "ma-2"
+
+
+def test_route_microarea_query_scopes_the_list(enrollment_db, monkeypatch):
+    monkeypatch.setenv("ALLOWED_PATIENT_IDS", "*")
+    res = client.get(
+        "/api/v1/patients?municipality_id=mun-a&ubs_id=ubs-1&microarea_id=ma-2", headers=READ_HEADERS
+    )
+    assert res.status_code == 200
+    assert [p["patient_id"] for p in res.json()["items"]] == ["PAT-B"]
+    assert res.json()["total"] == 1
+    bad = client.get("/api/v1/patients?municipality_id=mun-a&microarea_id=ma-2", headers=READ_HEADERS)
+    assert bad.status_code == 400

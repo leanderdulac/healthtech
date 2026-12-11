@@ -18,6 +18,10 @@ VENDORED_OPS = (
     "timestamps.py",
     "operational_patients.py",
     "patients_routes.py",
+    "visits_routes.py",
+    "central_store.py",
+    "central_routes.py",
+    "central_commands.py",
     "live_devices.py",
     "device_registry.py",
     "device_detail.py",
@@ -75,6 +79,10 @@ application = create_app()
 openapi_paths = set((application.openapi() or {}).get("paths") or {})
 assert "/api/v1/patients" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/patients/{patient_id}" in openapi_paths, sorted(openapi_paths)
+assert "/api/v1/visits" in openapi_paths, sorted(openapi_paths)
+assert "/api/v1/alerts" in openapi_paths, sorted(openapi_paths)
+assert "/api/v1/care-plans" in openapi_paths, sorted(openapi_paths)
+assert "/api/v1/care-transitions" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/wearables/ingest" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/ops/devices/{device_id}" in openapi_paths, sorted(openapi_paths)
 
@@ -278,6 +286,11 @@ if enabled:
     assert me.status_code in (401, 403, 503), (me.status_code, me.text)
 else:
     assert me.status_code == 404, me.status_code
+invites_on = os.environ.get("ACS_INVITES_ENABLED") == "true"
+assert ("/api/v1/admin/acs/invites" in paths) is invites_on, sorted(paths)
+inv = client.get("/api/v1/admin/acs/invites")
+# Sem chave admin: nunca 200. Desligado: 404.
+assert inv.status_code == (401 if invites_on else 404), (inv.status_code, inv.text)
 assert "/api/v1/wearables/ingest" in paths
 print("secure-image-acs-ok", me.status_code)
 """
@@ -286,8 +299,8 @@ print("secure-image-acs-ok", me.status_code)
 import pytest
 
 
-@pytest.mark.parametrize("flag", ["true", "false"])
-def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag):
+@pytest.mark.parametrize("flag,invites_flag", [("true", "false"), ("false", "false"), ("true", "true")])
+def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag, invites_flag):
     app_root = tmp_path / "app"
     shutil.copytree(VENDOR, app_root / "src")
     shutil.copytree(SECURE_APP, app_root / "app")
@@ -298,6 +311,7 @@ def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag):
         AUTH_DISABLED="false",
         APP_MODE="secure",
         ACS_API_ENABLED=flag,
+        ACS_INVITES_ENABLED=invites_flag,
     )
     for name in ("ACS_AUTH0_DOMAIN", "ACS_AUTH0_AUDIENCE", "AUTH0_DOMAIN", "DATABASE_URL"):
         env.pop(name, None)
@@ -311,3 +325,33 @@ def test_secure_image_mounts_acs_only_with_flag(tmp_path, flag):
     assert result.returncode == 0, result.stderr or result.stdout
     assert "secure-image-acs-ok" in result.stdout
     assert "src.acs indisponível" not in (result.stderr or "")
+
+
+_MATRIX_CATALOG_SMOKE = r"""
+from src.clinical_intelligence.alert_matrix_rules import rules_catalog
+
+rules = {r["rule_id"]: r for r in rules_catalog()}
+assert rules["n2u_034"]["severity"] == "critico", rules["n2u_034"]
+assert rules["n2u_031"]["severity"] == "moderado", rules["n2u_031"]
+assert rules["n2u_030"]["severity"] == "leve", rules["n2u_030"]
+assert not rules["n2u_034"]["name"].startswith("Possível padrão clínico"), rules["n2u_034"]["name"]
+print("secure-image-matrix-ok")
+"""
+
+
+def test_secure_image_ships_matrix_catalog(tmp_path):
+    """Layout do Dockerfile (src + data em /app, cwd /app): a matriz usa o catálogo real, não o padrão leve."""
+    app_root = tmp_path / "app"
+    shutil.copytree(VENDOR, app_root / "src")
+    shutil.copytree(ROOT / "saude_responsiva_secure" / "_vendor_data", app_root / "data")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(app_root)
+    result = subprocess.run(
+        [sys.executable, "-c", _MATRIX_CATALOG_SMOKE],
+        cwd=str(app_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "secure-image-matrix-ok" in (result.stdout or "")

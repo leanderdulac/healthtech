@@ -59,6 +59,10 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "timestamps.py",
         "operational_patients.py",
         "patients_routes.py",
+        "visits_routes.py",
+        "central_store.py",
+        "central_routes.py",
+        "central_commands.py",
         "live_devices.py",
         "device_registry.py",
         "device_detail.py",
@@ -68,7 +72,11 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
     # API do ACS (PR #46): só monta rotas com ACS_API_ENABLED=true.
     "acs": (
         "auth.py",
+        "auth0_mgmt.py",
         "config.py",
+        "invite_routes.py",
+        "invites.py",
+        "records.py",
         "routes.py",
         "store.py",
     ),
@@ -84,6 +92,9 @@ DATA_DST_ROOT = ROOT / "saude_responsiva_secure" / "_vendor_data"
 VENDOR_DATA: dict[str, tuple[str, str]] = {
     # destino (relativo a _vendor_data) → (diretório fonte relativo a ROOT, glob)
     "clinical_rag/corpus": ("data/clinical_rag/corpus", "*.md"),
+    # Catálogo Next2U (158 bases: gravidade/estrelas e nomes). Sem ele a matriz cai no padrão
+    # "leve" + nome genérico em todas as regras. Só regras clínicas; nenhum dado de paciente.
+    "models": ("data/models", "next2u_expanded_matrix.json"),
 }
 
 # Guard-rail: estes módulos existem no monorepo e NÃO devem ir para a imagem.

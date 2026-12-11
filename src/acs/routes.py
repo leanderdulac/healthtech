@@ -11,9 +11,9 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.acs import store
+from src.acs import records, store
 from src.acs.auth import (
     AcsPrincipal,
     actor_ref_for_subject,
@@ -56,6 +56,25 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+_PHONE_FORMATTING = str.maketrans("", "", " ().-\t")
+
+
+def _optional_phone(value: Any) -> Any:
+    """Telefone é opcional no cadastro: vazio/só espaços vira ``None``.
+
+    Máscaras comuns (``(31) 98888-1032``) são normalizadas para dígitos; o formato
+    (8–15 dígitos, ``+`` opcional) continua validado quando o campo é preenchido.
+    """
+    if isinstance(value, str):
+        cleaned = value.strip().translate(_PHONE_FORMATTING)
+        return cleaned or None
+    return value
+
+
+def _strip_text(value: Any) -> Any:
+    return value.strip() if isinstance(value, str) else value
+
+
 class TerritoryOut(BaseModel):
     municipality_id: str
     ubs_id: str
@@ -79,6 +98,18 @@ class PatientCreate(Strict):
     ubs_id: str = TerritoryId
     microarea_id: str = TerritoryId
 
+    # Cadastro mínimo: só o nome e o território (validado contra a lotação do ACS)
+    # são obrigatórios. Demais campos cadastrais são opcionais (ausente/null/"").
+    @field_validator("phone", "caregiver_phone", mode="before")
+    @classmethod
+    def _normalize_phone(cls, value: Any) -> Any:
+        return _optional_phone(value)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Any) -> Any:
+        return _strip_text(value)
+
 
 class PatientPatch(Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
@@ -90,6 +121,17 @@ class PatientPatch(Strict):
     municipality_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
     ubs_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
     microarea_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+    # PATCH: telefone vazio limpa o campo (None); nome continua exigindo 2+ caracteres.
+    @field_validator("phone", "caregiver_phone", mode="before")
+    @classmethod
+    def _normalize_phone(cls, value: Any) -> Any:
+        return _optional_phone(value)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Any) -> Any:
+        return _strip_text(value)
 
 
 class VisitCreate(Strict):
@@ -117,6 +159,52 @@ class InstallationCreate(Strict):
     patient_id: str = Field(..., min_length=3, max_length=64)
     device_id: str = Field(..., min_length=1, max_length=128)
     visit_id: str | None = Field(default=None, min_length=3, max_length=64)
+
+
+class HospitalizationStart(Strict):
+    patient_id: str = Field(..., min_length=3, max_length=64)
+    hospital_label: str = Field(..., min_length=1, max_length=160)
+    unit_label: str | None = Field(default=None, max_length=120)
+    admission_reason: str | None = Field(default=None, max_length=2000)
+    diagnoses: str | None = Field(default=None, max_length=2000)
+
+
+class HospitalizationDischarge(Strict):
+    """Sem score/risco do cliente: avaliação oficial é do backend (não implementada aqui)."""
+
+    current_state: str | None = Field(default=None, max_length=2000)
+    symptoms: str | None = Field(default=None, max_length=2000)
+    ac_classification: str | None = Field(default=None, max_length=60)
+    medication_update_notes: str | None = Field(default=None, max_length=2000)
+
+
+ProfessionalRole = Literal["Médico", "ACS", "Enfermeiro", "Técnico de enfermagem", "Recepcionista", "Dentista", "Outro"]
+EmploymentType = Literal["Efetivo", "Contratado", "Temporário", "Terceirizado", "Residente", "Outro"]
+
+
+class ProfessionalCreate(Strict):
+    """Vínculo informativo da equipe da UBS. Não cria conta, papel, convite nem lotação."""
+
+    display_name: str = Field(..., min_length=2, max_length=120)
+    cpf: str = Field(..., min_length=11, max_length=14, pattern=r"^[0-9.\-\s]{11,14}$")
+    mother_name: str = Field(..., min_length=2, max_length=120)
+    phone: str = Field(..., min_length=8, max_length=20, pattern=r"^[+0-9\s().-]{8,20}$")
+    role: ProfessionalRole
+    employment: EmploymentType
+    cnes: str = Field(..., min_length=1, max_length=15, pattern=r"^[0-9]+$")
+    ine: str = Field(..., min_length=1, max_length=15, pattern=r"^[0-9]+$")
+    municipality_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    ubs_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class ProfessionalPatch(Strict):
+    display_name: str | None = Field(default=None, min_length=2, max_length=120)
+    mother_name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, min_length=8, max_length=20, pattern=r"^[+0-9\s().-]{8,20}$")
+    role: ProfessionalRole | None = None
+    employment: EmploymentType | None = None
+    cnes: str | None = Field(default=None, min_length=1, max_length=15, pattern=r"^[0-9]+$")
+    ine: str | None = Field(default=None, min_length=1, max_length=15, pattern=r"^[0-9]+$")
 
 
 class AssignmentsSet(Strict):
@@ -268,6 +356,88 @@ def acs_installation_status(installation_id: str, principal: AcsPrincipal = Depe
         return store.get_installation(principal, installation_id)
     except AcsError as exc:
         raise _error(exc) from exc
+
+
+# ------------------------------------------------------------------ internação e alta
+
+
+@router.get("/hospitalizations")
+def acs_list_hospitalizations(
+    patient_id: str | None = Query(default=None, min_length=3, max_length=64),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=10000),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    try:
+        items, total = records.list_hospitalizations(principal, patient_id, limit, offset)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.post("/hospitalizations", status_code=201)
+def acs_start_hospitalization(
+    body: HospitalizationStart,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump()
+    return _run(principal, idempotency_key, "hospitalization.start", data,
+                lambda conn: (201, records.start_hospitalization(conn, principal, data)))
+
+
+@router.post("/hospitalizations/{hospitalization_id}/discharge")
+def acs_discharge_hospitalization(
+    hospitalization_id: str,
+    body: HospitalizationDischarge,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump()
+    return _run(principal, idempotency_key, "hospitalization.discharge", {"hospitalization_id": hospitalization_id, **data},
+                lambda conn: (200, records.discharge_hospitalization(conn, principal, hospitalization_id, data)))
+
+
+# ------------------------------------------------------------------ profissionais (vínculo informativo)
+
+
+@router.get("/professionals")
+def acs_list_professionals(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=10000),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    try:
+        items, total = records.list_professionals(principal, limit, offset)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.post("/professionals", status_code=201)
+def acs_create_professional(
+    body: ProfessionalCreate,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    data = body.model_dump()
+    return _run(principal, idempotency_key, "professional.create", data,
+                lambda conn: (201, records.create_professional(conn, principal, data)))
+
+
+@router.patch("/professionals/{professional_id}")
+def acs_update_professional(
+    professional_id: str,
+    body: ProfessionalPatch,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    expected = _parse_if_match(if_match)
+    changes = body.model_dump(exclude_unset=True)
+    return _run(principal, idempotency_key, "professional.update",
+                {"professional_id": professional_id, "expected": expected, "changes": changes},
+                lambda conn: (200, records.update_professional(conn, principal, professional_id, expected, changes)))
 
 
 # ------------------------------------------------------------------ admin: lotação

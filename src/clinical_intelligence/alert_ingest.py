@@ -202,6 +202,10 @@ def measured_previous_from_frame(frame: Optional[Dict[str, Any]]) -> Optional[Di
     raw = frame.get("raw_telemetry") if isinstance(frame.get("raw_telemetry"), dict) else {}
     used: Dict[str, Any] = {}
     alerts = frame.get("clinical_alerts")
+    # Quadro com a pulseira fora do pulso não é medição: não confirma a leitura
+    # seguinte nem serve de glicemia anterior.
+    if _wear_off(raw, frame) or _quality_wear_off(alerts):
+        return None
     if isinstance(alerts, dict) and isinstance(alerts.get("vitals_used"), dict):
         used = alerts["vitals_used"]
     out: Dict[str, Any] = {}
@@ -323,6 +327,9 @@ def vitals_from_ingest_context(
         pas, pad = pas_m, pad_m
         meta["bp_source"] = "measured"
         meta["bp_reliable"] = True
+        method = bp_method_from(hband, raw)
+        if method:
+            meta["bp_method"] = method
     else:
         pas, pas_rel = phantom_est("systolic_bp", "sbp", "pas")
         pad, pad_rel = phantom_est("diastolic_bp", "dbp", "pad")
@@ -473,6 +480,31 @@ def vitals_from_ingest_context(
         resp_rate=resp_rate,
     )
     return vitals, meta
+
+
+def _quality_wear_off(alerts: Any) -> bool:
+    """O ingest anterior já marcou o quadro como fora do pulso."""
+    if not isinstance(alerts, dict):
+        return False
+    meta = alerts.get("source_meta")
+    quality = meta.get("quality") if isinstance(meta, dict) else None
+    reasons = quality.get("reasons") if isinstance(quality, dict) else None
+    return isinstance(reasons, list) and "wear_off" in reasons
+
+
+# Como o relógio obteve a pressão. Só metadado de proveniência: não muda limiar
+# nem confiabilidade da regra (isso é decisão clínica).
+BP_METHODS = frozenset({"ppg_public", "ppg_private", "cuff", "manual"})
+
+
+def bp_method_from(*sources: Optional[Dict[str, Any]]) -> Optional[str]:
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        value = source.get("bp_method")
+        if isinstance(value, str) and value.strip().lower() in BP_METHODS:
+            return value.strip().lower()
+    return None
 
 
 def _wear_off(raw: Dict[str, Any], hband: Dict[str, Any]) -> bool:

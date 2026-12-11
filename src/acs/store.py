@@ -195,35 +195,41 @@ def load_assignments(actor_ref: str) -> tuple[Territory, ...]:
 
 def set_assignments(actor_ref: str, territories: Iterable[Mapping[str, str]], admin_ref: str) -> tuple[Territory, ...]:
     """Admin: substitui a lotação ativa do ator (desativa as anteriores)."""
-    from sqlalchemy import text
-
     cleaned = []
     for t in territories:
         cleaned.append(_clean_territory(t.get("municipality_id", ""), t.get("ubs_id", ""), t.get("microarea_id", "")))
     unique = tuple(dict.fromkeys(cleaned))
     with _engine().begin() as conn:
-        now = _ts(conn)
-        conn.execute(
-            text("UPDATE acs_assignments SET active = :off, updated_at = :now WHERE actor_ref = :actor"),
-            {"off": False, "now": now, "actor": actor_ref},
+        return set_assignments_conn(conn, actor_ref, unique, admin_ref)
+
+
+def set_assignments_conn(conn, actor_ref: str, unique: Sequence[Territory], admin_ref: str) -> tuple[Territory, ...]:
+    """Mesma regra de `set_assignments`, dentro de uma transação já aberta."""
+    from sqlalchemy import text
+
+    unique = tuple(dict.fromkeys(unique))
+    now = _ts(conn)
+    conn.execute(
+        text("UPDATE acs_assignments SET active = :off, updated_at = :now WHERE actor_ref = :actor"),
+        {"off": False, "now": now, "actor": actor_ref},
+    )
+    for t in unique:
+        updated = conn.execute(
+            text(
+                "UPDATE acs_assignments SET active = :on, updated_at = :now "
+                "WHERE actor_ref = :actor AND municipality_id = :m AND ubs_id = :u AND microarea_id = :a"
+            ),
+            {"on": True, "now": now, "actor": actor_ref, "m": t.municipality_id, "u": t.ubs_id, "a": t.microarea_id},
         )
-        for t in unique:
-            updated = conn.execute(
+        if not updated.rowcount:
+            conn.execute(
                 text(
-                    "UPDATE acs_assignments SET active = :on, updated_at = :now "
-                    "WHERE actor_ref = :actor AND municipality_id = :m AND ubs_id = :u AND microarea_id = :a"
+                    "INSERT INTO acs_assignments (actor_ref, municipality_id, ubs_id, microarea_id, active, created_at, updated_at) "
+                    "VALUES (:actor, :m, :u, :a, :on, :now, :now)"
                 ),
-                {"on": True, "now": now, "actor": actor_ref, "m": t.municipality_id, "u": t.ubs_id, "a": t.microarea_id},
+                {"actor": actor_ref, "m": t.municipality_id, "u": t.ubs_id, "a": t.microarea_id, "on": True, "now": now},
             )
-            if not updated.rowcount:
-                conn.execute(
-                    text(
-                        "INSERT INTO acs_assignments (actor_ref, municipality_id, ubs_id, microarea_id, active, created_at, updated_at) "
-                        "VALUES (:actor, :m, :u, :a, :on, :now, :now)"
-                    ),
-                    {"actor": actor_ref, "m": t.municipality_id, "u": t.ubs_id, "a": t.microarea_id, "on": True, "now": now},
-                )
-        _audit(conn, admin_ref, "admin.assignments.set", "acs_assignment", actor_ref, "ok")
+    _audit(conn, admin_ref, "admin.assignments.set", "acs_assignment", actor_ref, "ok")
     return unique
 
 
@@ -394,6 +400,26 @@ def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
     return values
 
 
+_ENROLLMENT_HAS_ID: dict[str, bool] = {}
+
+
+def _enrollments_have_id_column(conn) -> bool:
+    """O schema de produção de ``enrollments`` (dono: painel) tem ``id TEXT NOT NULL``
+    sem DEFAULT, além de ``patient_id``. Sem preencher ``id`` o INSERT do cadastro
+    falha com NOT NULL. Detecta a coluna (cache por engine) para continuar
+    compatível com schemas que não a possuem."""
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_ID:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001  # pragma: no cover - introspecção indisponível
+            return False
+        _ENROLLMENT_HAS_ID[key] = "id" in cols
+    return _ENROLLMENT_HAS_ID[key]
+
+
 def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> dict[str, Any]:
     from sqlalchemy import text
 
@@ -416,6 +442,9 @@ def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> di
     for f in ("programs", "diseases"):
         values.setdefault(f, _list_param(conn, []))
     values.setdefault("isolation_social", False)
+    if _enrollments_have_id_column(conn):
+        # Mesmo valor do patient_id (padrão das linhas já existentes em produção).
+        values["id"] = patient_id
     cols = ", ".join(values)
     conn.execute(text(f"INSERT INTO enrollments ({cols}) VALUES ({', '.join(':' + c for c in values)})"), values)
     _audit(conn, principal.actor_ref, "patient.create", "patient", ref_hash("pat", patient_id), "ok")

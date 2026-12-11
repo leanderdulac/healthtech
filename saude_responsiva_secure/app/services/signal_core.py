@@ -122,6 +122,10 @@ def _measured_blood_pressure(payload: Dict[str, Any]) -> tuple[Optional[float], 
     return None, None
 
 
+# Espelha alert_ingest.BP_METHODS (proveniência da PA; não muda regra).
+_BP_METHODS = frozenset({"ppg_public", "ppg_private", "cuff", "manual"})
+
+
 def _measured_raw(
     payload: Dict[str, Any],
     *,
@@ -174,6 +178,9 @@ def _measured_raw(
     if systolic is not None and diastolic is not None and systolic > 0 and diastolic > 0:
         raw["blood_pressure_sys"] = systolic
         raw["blood_pressure_dia"] = diastolic
+        method = payload.get("bp_method")
+        if isinstance(method, str) and method.strip().lower() in _BP_METHODS:
+            raw["bp_method"] = method.strip().lower()
     model = payload.get("device_model") if _has(payload, "device_model") else None
     if isinstance(model, str) and model.strip():
         raw["device_model"] = model.strip()[:80]

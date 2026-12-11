@@ -69,6 +69,13 @@ def get_patients(
         default=[],
         description="Pareado por índice com municipality_id (ubs_id ≡ health_unit_id).",
     ),
+    microarea_id: List[str] = Query(
+        default=[],
+        description=(
+            "Pareado por índice com ubs_id (microárea dentro da UBS). Vazio = UBS inteira. "
+            "Exige ubs_id no mesmo índice."
+        ),
+    ),
     _api_key: str = Depends(require_scope("wearables:read")),
 ):
     """Lista o cadastro operacional. Não lê BigQuery nem gera alerta."""
@@ -79,6 +86,7 @@ def get_patients(
             territory=territory,
             municipality_id=municipality_id,
             ubs_id=ubs_id,
+            microarea_id=microarea_id,
         )
     except InvalidTerritoryScope as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
