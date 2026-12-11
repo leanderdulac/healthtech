@@ -21,7 +21,7 @@ com a mesma chave que o SM Click usaria, `next2u-smclick-care-plan-key`). Testes
    - `POST /instances/messages` tipo `template`, variáveis posicionais na ordem `nome, conteudo, quando` (só as presentes);
    - recusa explícita (4xx / `status:false`) → `FAILED` no Core; timeout/5xx/429 → **UNCERTAIN, sem reenvio e sem post**
      (o Core vira UNCERTAIN quando o lease vence e abre revisão humana);
-   - bloqueios locais → `FAILED` com motivo: lease prestes a vencer, paciente fora da allowlist de homologação,
+   - bloqueios locais → `FAILED` com motivo: lease prestes a vencer,
      modelo não aprovado, telefone inválido, ou já há envio sem confirmação para o mesmo telefone (evita ambiguidade).
 2. **Receptor de webhook** (`... serve`, serviço Cloud Run próprio, `POST /smclick/webhook/{token}`):
    - token de 64 hex no caminho (HMAC do `SMCLICK_WEBHOOK_SECRET`), erro → 404; limite 300 req/min; corpo ≤ 256 KB;
@@ -125,7 +125,11 @@ URL a cadastrar no SM Click (1 webhook por conta, eventos `new-chat-message`, `n
 7. Webhook cadastrado no SM Click.
 8. Homologação: `SMCLICK_CONNECTOR_ENABLED=true`, `DRY_RUN=true` (só conta); depois `DRY_RUN=false` com
    `SMCLICK_CONNECTOR_PATIENT_ALLOWLIST=PAT-HOMOLOG-...` e telefone da equipe; executar o job à mão.
-   Atenção: com allowlist, itens de outros pacientes reservados naquela execução viram FAILED.
+   Use uma fila e um banco do conector exclusivos de homologação, com dados fictícios.
+   Com allowlist, o executor chama `POST /due/scoped`; a Core limita materialização, expiração
+   e reserva aos pacientes listados. Se a revisão da Core não suportar a rota, não há fallback.
+   Um item fora da lista devolvido por engano não é enviado nem recebe status do conector.
+   Nesse modo, a outbox compartilhada não é reprocessada automaticamente.
 9. Despausar o Scheduler. `SMCLICK_CONNECTOR_SEND_REPLIES=true` só depois de validar respostas.
 
 Desligar: pausar o Scheduler e `SMCLICK_CONNECTOR_ENABLED=false` (`--update-env-vars`) no job e no serviço.

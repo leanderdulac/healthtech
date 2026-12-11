@@ -48,6 +48,11 @@ class CoreClient:
     def due(self, *, limit: int, claim: bool) -> Dict[str, Any]:
         return self._req("GET", "/due", params={"limit": limit, "claim": "true" if claim else "false"})
 
+    def due_scoped(self, *, limit: int, claim: bool, patient_ids: list[str]) -> Dict[str, Any]:
+        return self._req(
+            "POST", "/due/scoped", json={"limit": limit, "claim": claim, "patient_ids": patient_ids}
+        )
+
     def post_status(self, dispatch_id: str, *, status: str, provider_event_id: str,
                     occurred_at: Optional[str] = None, provider_message_id: Optional[str] = None,
                     error_code: Optional[str] = None) -> Dict[str, Any]:

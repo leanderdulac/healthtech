@@ -49,6 +49,8 @@ class FakeCore:
         self.reports = []
         self.fail_posts = 0
         self.gate_closed = False
+        self.scoped_supported = True
+        self.honor_scope = True
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.replace("/api/v1/whatsapp-care", "")
@@ -56,6 +58,14 @@ class FakeCore:
         assert request.headers.get("X-API-Key") == "core-key-synthetic"
         if self.gate_closed:
             return httpx.Response(503, json={"detail": "off"})
+        if path == "/due/scoped":
+            if not self.scoped_supported:
+                return httpx.Response(404)
+            body = json.loads(request.content)
+            items = [i for i in self.items if not self.honor_scope or i["patient_id"] in body["patient_ids"]]
+            if body["claim"]:
+                self.items = [i for i in self.items if i not in items]
+            return httpx.Response(200, json={"ok": True, "dry_run": self.core_dry_run, "items": items})
         if path == "/due":
             items = self.items
             if request.url.params.get("claim") == "true":
@@ -205,7 +215,6 @@ def test_explicit_rejection_posts_failed(env):
     "item_kw,settings_kw,reason",
     [
         ({"lease": NOW + timedelta(seconds=10)}, {}, "lease_expired_before_send"),
-        ({"pid": "PAT-REAL-X"}, {"patient_allowlist": frozenset({"PAT-HOMOLOG-1"})}, "connector_not_allowlisted"),
         ({"role": "caregiver"}, {}, None),
     ],
 )
@@ -436,3 +445,33 @@ def test_purge_keeps_open_items(env):
     out = env["store"].purge(days=90, apply=True, now=NOW + timedelta(days=200))
     assert out["dispatches"] == 1  # REJECTED sai; ACCEPTED (aberto) fica
     assert env["store"].get_dispatch("wad_1") is not None
+
+
+def test_pilot_claims_only_the_selected_fictional_patient(env):
+    allowed = make_item("wad_test", pid="PAT-FICT-A")
+    excluded = make_item("wad_excluded", pid="PAT-FICT-B", phone=PHONE2)
+    env["core"].items = [allowed, excluded]
+    out = run(env, replace(env["settings"], patient_allowlist=frozenset({"PAT-FICT-A"})))
+    assert out["counts"] == {"accepted": 1}
+    assert env["core"].calls == [("POST", "/due/scoped", {})]
+    assert env["core"].items == [excluded]
+    assert env["core"].statuses == []
+    assert env["store"].get_dispatch("wad_excluded") is None
+    assert len(env["smc"].sent) == 1
+
+
+def test_pilot_never_falls_back_to_unscoped_claim_if_core_is_old(env):
+    env["core"].scoped_supported = False
+    out = run(env, replace(env["settings"], patient_allowlist=frozenset({"PAT-FICT-A"})))
+    assert out["stopped"] == "core_error:http_404"
+    assert env["core"].calls == [("POST", "/due/scoped", {})]
+    assert env["core"].statuses == [] and env["smc"].sent == []
+
+
+def test_unexpected_patient_is_never_reported_or_sent_by_connector(env):
+    env["core"].honor_scope = False
+    env["core"].items = [make_item("wad_excluded", pid="PAT-FICT-B")]
+    out = run(env, replace(env["settings"], patient_allowlist=frozenset({"PAT-FICT-A"})))
+    assert out["counts"] == {"unexpected_patient_scope": 1}
+    assert env["core"].statuses == [] and env["smc"].sent == []
+    assert env["store"].get_dispatch("wad_excluded") is None

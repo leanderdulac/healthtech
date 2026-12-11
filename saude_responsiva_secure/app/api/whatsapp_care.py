@@ -271,6 +271,40 @@ def due(
     return {"ok": True, "dry_run": dry_run, "items": items, "template_version": care.TEMPLATE_VERSION}
 
 
+class ScopedDueIn(BaseModel):
+    patient_ids: List[str] = Field(min_length=1, max_length=50)
+    limit: int = Field(default=50, ge=1, le=200)
+    claim: bool = True
+
+
+@router.post("/due/scoped")
+def due_scoped(
+    body: ScopedDueIn,
+    api_key: str = _smclick,
+    settings: Settings = Depends(get_settings),
+):
+    """Homologação com pacientes explícitos; não altera os demais envios da fila."""
+    reason = push.gate_reason(settings, require_mode="pull")
+    if reason:
+        raise HTTPException(status_code=503, detail=reason)
+    selected = frozenset(body.patient_ids)
+    if any(not pid or len(pid) > 128 or pid != pid.strip() for pid in selected):
+        raise HTTPException(status_code=422, detail="invalid_patient_ids")
+    authorized = _patient_filter(api_key, settings)
+    if authorized is not None and not all(authorized(pid) for pid in selected):
+        raise HTTPException(status_code=403, detail="patient_scope_denied")
+    dry_run = bool(settings.whatsapp_care_plan_dry_run)
+    items = _call(
+        care.collect_due,
+        claim=body.claim,
+        dry_run=dry_run,
+        limit=body.limit,
+        patient_filter=selected.__contains__,
+        scope_maintenance=True,
+    )
+    return {"ok": True, "dry_run": dry_run, "items": items, "template_version": care.TEMPLATE_VERSION}
+
+
 @router.post("/dispatches/{dispatch_id}/status")
 def dispatch_status(
     dispatch_id: str,
