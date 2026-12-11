@@ -489,3 +489,30 @@ def list_territories() -> dict[str, Any]:
             })
         municipalities.append({"id": m, "name": name_of(m), "ubs": units})
     return {"municipalities": municipalities}
+
+
+def list_web_access(limit: int = 500) -> dict[str, Any]:
+    """Base do acesso Web da enfermeira convidada: quem (subject Auth0), em qual território e em que situação.
+
+    Só para a reconciliação do Identity (chave admin do servidor). Sem e-mail, nome ou dado de paciente.
+    A situação é a efetiva: PENDING vencido sai como EXPIRED; REVOKED e EXPIRED viram "sem acesso" no Web.
+    """
+    from sqlalchemy import text
+
+    with store._engine().connect() as conn:
+        rows = store._rows(conn.execute(
+            text(f"SELECT {_COLUMNS} FROM acs_invites ORDER BY created_at DESC, invite_id ASC LIMIT :limit"),
+            {"limit": int(max(1, min(1000, limit)))},
+        ))
+    items = []
+    for row in rows:
+        subject = store._open(row.get("auth0_user_id"), "acs_invite.auth0_user_id")
+        if not isinstance(subject, str) or not subject:
+            continue
+        items.append({
+            "invite_id": row["invite_id"],
+            "subject": subject,
+            "status": _effective_status(row),
+            "assignments": json.loads(row["territories"] or "[]"),
+        })
+    return {"items": items}

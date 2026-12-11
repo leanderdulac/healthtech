@@ -23,7 +23,7 @@ _engine = None
 _WILDCARD_ALLOW = frozenset({"*", "ALL", "all"})
 _SELECT_COLUMNS = (
     "patient_id, display_name, phone, caregiver_phone, programs, diseases, "
-    "isolation_social, is_demo, municipality_id, ubs_id, created_at, updated_at"
+    "isolation_social, is_demo, municipality_id, ubs_id, microarea_id, created_at, updated_at"
 )
 _TERRITORY_DEFINED_SQL = (
     "municipality_id IS NOT NULL AND TRIM(municipality_id) <> '' "
@@ -46,10 +46,12 @@ class TerritoryScope:
 
     - `ubs_id` presente → escopo de UBS (`municipality_id` + `ubs_id`).
     - `ubs_id` ausente → escopo municipal (todas as UBS daquele município).
+    - `microarea_id` presente (exige `ubs_id`) → só aquela microárea da UBS.
     """
 
     municipality_id: str
     ubs_id: Optional[str] = None
+    microarea_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         municipality = (self.municipality_id or "").strip()
@@ -57,7 +59,11 @@ class TerritoryScope:
         if not municipality:
             raise InvalidTerritoryScope("municipality_id vazio")
         object.__setattr__(self, "municipality_id", municipality)
+        micro = (self.microarea_id or "").strip() or None
+        if micro is not None and ubs is None:
+            raise InvalidTerritoryScope("microarea_id exige ubs_id")
         object.__setattr__(self, "ubs_id", ubs)
+        object.__setattr__(self, "microarea_id", micro)
 
 
 def _database_url() -> str:
@@ -188,13 +194,14 @@ def parse_territory_scopes(
     territory: Optional[Sequence[str]] = None,
     municipality_id: Optional[Sequence[str]] = None,
     ubs_id: Optional[Sequence[str]] = None,
+    microarea_id: Optional[Sequence[str]] = None,
 ) -> List[TerritoryScope]:
     """Converte query params em escopos territoriais (união, sem duplicata)."""
     scopes: List[TerritoryScope] = []
-    seen: set[Tuple[str, Optional[str]]] = set()
+    seen: set[Tuple[str, Optional[str], Optional[str]]] = set()
 
     def _add(scope: TerritoryScope) -> None:
-        key = (scope.municipality_id, scope.ubs_id)
+        key = (scope.municipality_id, scope.ubs_id, scope.microarea_id)
         if key not in seen:
             seen.add(key)
             scopes.append(scope)
@@ -215,9 +222,15 @@ def parse_territory_scopes(
         raise InvalidTerritoryScope(
             "ubs_id sem municipality_id correspondente (parear por índice)"
         )
+    micro_list = [(m or "").strip() for m in (microarea_id or ())]
+    if len(micro_list) > len(ubs_list):
+        raise InvalidTerritoryScope(
+            "microarea_id sem ubs_id correspondente (parear por índice)"
+        )
     for idx, mun in enumerate(mun_list):
         ubs = ubs_list[idx] if idx < len(ubs_list) else ""
-        _add(TerritoryScope(mun, ubs or None))
+        micro = micro_list[idx] if idx < len(micro_list) else ""
+        _add(TerritoryScope(mun, ubs or None, micro or None))
     return scopes
 
 
@@ -299,6 +312,7 @@ def _row_to_patient(row: Any) -> Dict[str, Any]:
         "is_demo": bool(mapping.get("is_demo")),
         "municipality_id": mapping.get("municipality_id"),
         "ubs_id": mapping.get("ubs_id"),
+        "microarea_id": mapping.get("microarea_id"),
         "created_at": created.isoformat() if hasattr(created, "isoformat") else created,
         "updated_at": updated.isoformat() if hasattr(updated, "isoformat") else updated,
     }
@@ -333,9 +347,17 @@ def _build_authorized_where(
             else:
                 ubs_key = f"territory_ubs_{idx}"
                 params[ubs_key] = scope.ubs_id
-                territory_parts.append(
-                    f"(municipality_id = :{mun_key} AND ubs_id = :{ubs_key})"
-                )
+                if scope.microarea_id is None:
+                    territory_parts.append(
+                        f"(municipality_id = :{mun_key} AND ubs_id = :{ubs_key})"
+                    )
+                else:
+                    micro_key = f"territory_micro_{idx}"
+                    params[micro_key] = scope.microarea_id
+                    territory_parts.append(
+                        f"(municipality_id = :{mun_key} AND ubs_id = :{ubs_key} "
+                        f"AND microarea_id = :{micro_key})"
+                    )
         clauses.append("(" + " OR ".join(territory_parts) + ")")
 
     if not clauses:

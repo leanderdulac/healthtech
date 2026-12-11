@@ -593,3 +593,25 @@ def test_territories_lists_ids_in_use_without_patient_data(inv_env, monkeypatch)
     assert named[1]["name"] == "Município A" and named[1]["ubs"][0]["microareas"][0]["name"] == "Homologação"
     monkeypatch.setenv("ACS_TERRITORY_CATALOG_JSON", "{nao-json")
     assert client.get("/api/v1/admin/acs/invites/territories", headers=ADMIN).status_code == 200
+
+
+def test_web_access_lists_subject_territory_and_effective_status_without_pii(inv_env):
+    client, engine, directory = inv_env
+    assert client.get("/api/v1/admin/acs/invites/web-access").status_code == 401
+    assert client.get("/api/v1/admin/acs/invites/web-access", headers=READ).status_code == 403
+    one = client.post("/api/v1/admin/acs/invites", headers=ADMIN, json={
+        "email": "enfermeira.um@exemplo.test", "display_name": "Enfermeira Um",
+        "assignments": [{"municipality_id": "mun-a", "ubs_id": "ubs-1", "microarea_id": "ma-1"}]}).json()
+    two = client.post("/api/v1/admin/acs/invites", headers=ADMIN, json={
+        "email": "enfermeira.dois@exemplo.test", "display_name": "Enfermeira Dois",
+        "assignments": [{"municipality_id": "mun-a", "ubs_id": "ubs-1", "microarea_id": "ma-2"}]}).json()
+    assert client.post(f"/api/v1/admin/acs/invites/{two['invite_id']}/revoke", headers=ADMIN, json={}).status_code == 200
+    res = client.get("/api/v1/admin/acs/invites/web-access", headers=ADMIN)
+    assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
+    items = {item["invite_id"]: item for item in res.json()["items"]}
+    assert items[one["invite_id"]]["status"] == "PENDING"
+    assert items[one["invite_id"]]["assignments"] == [{"municipality_id": "mun-a", "ubs_id": "ubs-1", "microarea_id": "ma-1"}]
+    assert items[two["invite_id"]]["status"] == "REVOKED"
+    assert items[one["invite_id"]]["subject"]
+    assert "exemplo.test" not in res.text and "Enfermeira" not in res.text
+    assert set(items[one["invite_id"]]) == {"invite_id", "subject", "status", "assignments"}

@@ -83,6 +83,16 @@ def admin_list_acs_territories(principal: str = Depends(require_scope("admin")))
     return JSONResponse(data, headers=NO_STORE)
 
 
+@router.get("/web-access")
+def admin_list_acs_web_access(principal: str = Depends(require_scope("admin"))):
+    """Base da reconciliação de acesso Web (Identity): subject, território e situação efetiva. Sem PII."""
+    try:
+        data = invites.list_web_access()
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return JSONResponse(data, headers=NO_STORE)
+
+
 @router.get("")
 def admin_list_acs_invites(
     status: Literal["PENDING", "ACCEPTED", "REVOKED", "EXPIRED"] | None = Query(default=None),
