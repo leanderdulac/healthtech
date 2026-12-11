@@ -393,6 +393,16 @@ def _rows(result) -> List[Dict[str, Any]]:
 # --------------------------------------------------------------------------- invalidation
 
 
+def _has_appointment_columns(conn) -> bool:
+    """015 aplicada (colunas de consulta da Central em wa_care_plan_items)."""
+    from sqlalchemy import inspect
+
+    try:
+        return any(c.get("name") == "event_state" for c in inspect(conn).get_columns("wa_care_plan_items"))
+    except Exception:
+        return False
+
+
 def _cancel_open_dispatches(conn, where_sql: str, params: Dict[str, Any], reason: str) -> int:
     """PENDING/CLAIMED → CANCELLED. Envio já feito nunca é 'desfeito'."""
     now = iso(utcnow())
@@ -548,8 +558,13 @@ def upsert_item(plan_id: str, item_id: str, data: Dict[str, Any], actor: str, en
     event_id = validate_official_id(data.get("official_event_id"), "official_event_id", required=False)
     event_confirmed_at = parse_ts(data.get("event_confirmed_at"))
     event_when = (data.get("event_when_text") or "").strip() or None
+    try:
+        event_scheduled_at = parse_ts(data.get("event_scheduled_at"))
+    except ValueError as exc:
+        raise CareValidationError("event_scheduled_at inválido (ISO 8601 com fuso).") from exc
     now = utcnow()
     aad = f"wa_care_plan_items.patient_content:{item_id}"
+    when_aad = f"wa_care_plan_items.event_when:{item_id}"
     with engine.begin() as conn:
         _get_plan(conn, plan_id)
         existing = _row(
@@ -594,6 +609,20 @@ def upsert_item(plan_id: str, item_id: str, data: Dict[str, Any], actor: str, en
                 "now": iso(now),
             },
         )
+        event_changed = False
+        if existing:
+            old_scheduled = parse_ts(existing.get("event_scheduled_at"))
+            event_changed = (
+                existing["official_event_id"] != event_id
+                or _open(existing["event_when_enc"], when_aad) != event_when
+                or ("event_scheduled_at" in existing and old_scheduled != event_scheduled_at)
+            )
+        if "event_scheduled_at" in (existing or {}) or (not existing and _has_appointment_columns(conn)):
+            # 015 aplicada: a data/hora exata acompanha o PUT (ausente = sem horário exato).
+            conn.execute(
+                text("UPDATE wa_care_plan_items SET event_scheduled_at=:at WHERE care_plan_item_id=:id"),
+                {"at": iso(event_scheduled_at), "id": item_id},
+            )
         where = (
             "schedule_id IN (SELECT schedule_id FROM wa_care_schedules "
             "WHERE target_kind='CARE_ITEM' AND target_id=:id)"
@@ -602,6 +631,9 @@ def upsert_item(plan_id: str, item_id: str, data: Dict[str, Any], actor: str, en
             _cancel_open_dispatches(conn, where, {"id": item_id}, "item_completed")
         elif content_changed:
             _cancel_open_dispatches(conn, where, {"id": item_id}, "content_changed")
+        elif event_changed:
+            # Consulta remarcada/trocada: nenhum lembrete já gerado com a data antiga sai.
+            _cancel_open_dispatches(conn, where, {"id": item_id}, "event_changed")
     return {"care_plan_item_id": item_id, "care_plan_id": plan_id, "content_version": version, "status": status}
 
 
@@ -862,6 +894,12 @@ def _target_eligibility(conn, plan: Dict[str, Any], kind: str, target_id: str, a
             event_when = _open(item["event_when_enc"], f"wa_care_plan_items.event_when:{target_id}")
             if not (item["official_event_id"] and item["event_confirmed_at"] and event_when):
                 reasons.append("consulta/visita sem confirmação oficial (necessidade não é agendamento)")
+            # 015 (Central como fonte oficial): consulta cancelada ou já ocorrida não gera lembrete.
+            if item.get("event_state") == "CANCELLED":
+                reasons.append("consulta/visita cancelada")
+            event_at = parse_ts(item.get("event_scheduled_at"))
+            if event_at and at >= event_at:
+                reasons.append("consulta/visita já ocorreu (sem lembrete depois do horário)")
         return Eligibility(
             not reasons,
             reasons,
@@ -1430,6 +1468,10 @@ def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta, pa
             continue
         # Janela revalidada aqui também (configuração pode ter mudado depois da agenda).
         occs = [o for o in _occurrences(sched, now - grace, now + lookahead) if _in_window(sched, o, w_start, w_end)]
+        # Nenhuma ocorrência depois do fim da vigência (ex.: horário da consulta confirmada pela Central).
+        valid_until = parse_ts(sched["valid_until"])
+        if valid_until:
+            occs = [o for o in occs if o < valid_until]
         if not occs:
             continue
         elig, selection = _schedule_eligibility(conn, sched, now)

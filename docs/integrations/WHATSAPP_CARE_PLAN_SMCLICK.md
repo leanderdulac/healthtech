@@ -90,6 +90,16 @@ Regras do roadmap que também entraram:
 - Mudança da instrução → agendas da medicação ficam `NEEDS_REVIEW` e a fila é cancelada. Suspensão → agendas canceladas. Suspender a mensagem não orienta suspender o remédio.
 - Mesma `official_orientation_ref` em dois planos com agenda ativa → 409 (a equipe revisa; o bot não prioriza instrução).
 - Consulta e visita só viram lembrete com `official_event_id` + confirmação + data/local. Necessidade de agendar não é consulta marcada.
+- **Fonte oficial = Central Operacional (migração 015, 11/12/2026).** `POST /api/v1/care-plans/{id}/items/{item}/appointment`
+  (`central:write`, BFF auditado) com `command` = `CONFIRM` | `RESCHEDULE` | `CANCEL`:
+  - CONFIRM grava `official_event_id` (protocolo ou `central-apt-<hex>`), `event_confirmed_at`, `event_scheduled_at` (data/hora exata,
+    informada em -03:00), local cifrado, `event_state=CONFIRMED`, `event_revision`; aprova o texto padrão "Consulta na UBS" /
+    "Visita domiciliar da UBS" se o item não tiver texto aprovado; cria a agenda do item só no dia anterior e no dia da consulta,
+    com `valid_until` = horário da consulta. Paciente sem seleção/consentimento: a consulta fica registrada e a resposta traz `blocked_reasons`.
+  - RESCHEDULE (exige `expected_revision`) cancela a agenda e os lembretes PENDING/CLAIMED anteriores e cria agenda NOVA (chaves de envio novas, sem duplicar).
+  - CANCEL marca `event_state=CANCELLED`, zera a confirmação e cancela agenda e lembretes, sem concluir o item.
+  - Travas: consulta cancelada ou já ocorrida não gera lembrete; nenhuma ocorrência depois de `valid_until`; no `PUT .../items/{id}`,
+    mudar `official_event_id`, `event_when_text` ou `event_scheduled_at` cancela os lembretes já gerados.
 - Cada envio é revalidado no momento da entrega: seleção, plano, item/medicação, vigência, consentimento e escopo.
 - Expirou a reserva do SM Click sem recibo → `UNCERTAIN` + item de revisão. Não há reenvio cego.
 - Pós-alta tem prioridade na fila (`POST_DISCHARGE` antes de `STANDARD`).

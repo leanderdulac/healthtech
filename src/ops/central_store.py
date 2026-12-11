@@ -35,6 +35,10 @@ logger = logging.getLogger(__name__)
 MIGRATION_NAME = "010_central_operacional.sql"
 MATRIX_OCCURRENCES_MIGRATION = "012_ops_matrix_occurrences.sql"
 RECORD_DETAILS_MIGRATION = "014_ops_record_details.sql"
+# 015: consultas/visitas confirmadas pela Central (colunas novas em wa_care_plan_items, da 008). Aplicada à parte
+# (depende da 008), por scripts/apply_care_appointments_migration.py.
+CARE_APPOINTMENTS_MIGRATION = "015_care_appointments.sql"
+APPOINTMENT_COLUMNS = ("event_scheduled_at", "event_location_enc", "event_state", "event_revision", "event_recorded_by")
 ALERT_STATUSES = ("NEW", "IN_REVIEW", "AWAITING_RT", "ESCALATED", "CLOSED")
 RISK_LEVELS = ("LOW", "MODERATE", "HIGH", "CRITICAL")
 HOSPITALIZATION_STATUSES = ("HOSPITALIZED", "DISCHARGED")
@@ -174,6 +178,42 @@ def apply_schema(engine=None, *, confirm: bool = False) -> str:
             for stmt in _split_sql(sql):
                 conn.execute(text(_to_sqlite(stmt) if dialect == "sqlite" else stmt))
     return dialect
+
+
+def apply_appointment_schema(engine=None, *, confirm: bool = False) -> str:
+    """Aplica a 015 (colunas de consulta em ``wa_care_plan_items``). Exige a 008 aplicada; em Postgres exige
+    ``confirm=True`` (nunca no boot). Idempotente: em SQLite (testes) pula colunas que já existem."""
+    from sqlalchemy import text
+
+    engine = engine or _engine()
+    dialect = _dialect(engine)
+    if dialect != "sqlite" and not confirm:
+        raise OperationalDbUnavailable("Migração 015 só com confirmação explícita.")
+    sql = migration_sql_path(CARE_APPOINTMENTS_MIGRATION).read_text(encoding="utf-8")
+    with engine.begin() as conn:
+        if not _table_exists(conn, "wa_care_plan_items"):
+            raise OperationalDbUnavailable("migração 008 ausente (wa_care_plan_items)")
+        for stmt in _split_sql(sql):
+            if dialect == "sqlite":
+                column = stmt.split("IF NOT EXISTS", 1)[1].split()[0]
+                if _column_exists(conn, "wa_care_plan_items", column):
+                    continue
+                stmt = _to_sqlite(stmt.replace("ADD COLUMN IF NOT EXISTS", "ADD COLUMN"))
+            conn.execute(text(stmt))
+    return dialect
+
+
+def appointment_schema_ready(engine=None) -> bool:
+    """015 aplicada (todas as colunas de consulta presentes)."""
+    engine = engine or _engine()
+    with engine.connect() as conn:
+        return appointment_schema_ready_conn(conn)
+
+
+def appointment_schema_ready_conn(conn) -> bool:
+    return _table_exists(conn, "wa_care_plan_items") and all(
+        _column_exists(conn, "wa_care_plan_items", c) for c in APPOINTMENT_COLUMNS
+    )
 
 
 def schema_ready(engine=None) -> bool:
@@ -743,6 +783,14 @@ def _table_exists(conn, name: str) -> bool:
     return inspect(conn).has_table(name)
 
 
+def _column_exists(conn, table: str, column: str) -> bool:
+    from sqlalchemy import inspect
+    try:
+        return any(c.get("name") == column for c in inspect(conn).get_columns(table))
+    except Exception:
+        return False
+
+
 def _derived_transition(r: Dict[str, Any], plan: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Alta sem estado gravado em ops_care_transitions: projeção determinística (1º contato em 48 h, destino = UBS)."""
     discharged = _ts(r["discharged_at"], "discharged_at")
@@ -856,6 +904,33 @@ def list_transitions(territories: Sequence[TerritoryScope], limit: int = 50, off
     return items, total
 
 
+def _open_item_text(value: Any, aad: str) -> Optional[str]:
+    """Texto do item cifrado (enc1:) aberto só para a leitura autorizada; falha de chave = None (nunca o cifrado)."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        from app.security import field_crypto  # type: ignore
+    except ImportError:
+        return None if value.startswith("enc1:") else value
+    try:
+        opened = field_crypto.open_text(value, aad=aad)
+    except Exception:
+        return None
+    return opened if isinstance(opened, str) and not opened.startswith("enc1:") else None
+
+
+def _appointment_view(it: Dict[str, Any]) -> Dict[str, Any]:
+    """Consulta/visita registrada pela Central (015): estado, data/hora, texto de quando e local (abertos)."""
+    item_id = it["care_plan_item_id"]
+    return {
+        "event_state": it.get("event_state"),
+        "event_revision": int(it.get("event_revision") or 0),
+        "event_scheduled_at": _iso(it.get("event_scheduled_at")),
+        "event_when_text": _open_item_text(it.get("event_when_enc"), f"wa_care_plan_items.event_when:{item_id}"),
+        "event_location": _open_item_text(it.get("event_location_enc"), f"wa_care_plan_items.event_location:{item_id}"),
+    }
+
+
 def _patient_ref(patient_id: str) -> str:
     """Mesmo pseudônimo de wa_care_plans (índice cego bi1. quando a R8 está ativa)."""
     try:
@@ -904,16 +979,23 @@ def list_care_plans(territories: Sequence[TerritoryScope], limit: int = 50, offs
             ids = [p["care_plan_id"] for p in plans]
             items_by_plan: Dict[str, List[Dict[str, Any]]] = {i: [] for i in ids}
             if ids:
+                with_appointments = appointment_schema_ready_conn(conn)
+                extra_cols = (", event_when_enc, event_scheduled_at, event_location_enc, event_state, event_revision"
+                              if with_appointments else "")
                 for it in conn.execute(
-                    text("SELECT care_plan_item_id, care_plan_id, care_type, status, official_event_id, event_confirmed_at, updated_at "
-                         "FROM wa_care_plan_items WHERE care_plan_id IN :ids ORDER BY care_plan_item_id").bindparams(bindparam("ids", expanding=True)),
+                    text("SELECT care_plan_item_id, care_plan_id, care_type, status, official_event_id, event_confirmed_at, updated_at"
+                         f"{extra_cols} FROM wa_care_plan_items WHERE care_plan_id IN :ids ORDER BY care_plan_item_id"
+                         ).bindparams(bindparam("ids", expanding=True)),
                     {"ids": ids},
                 ).mappings().fetchall():
-                    items_by_plan[it["care_plan_id"]].append({
+                    item = {
                         "care_plan_item_id": it["care_plan_item_id"], "care_type": it["care_type"], "status": it["status"],
                         "official_event_id": it["official_event_id"], "event_confirmed_at": _iso(it["event_confirmed_at"]),
                         "updated_at": _iso(it["updated_at"]),
-                    })
+                    }
+                    if with_appointments:
+                        item.update(_appointment_view(it))
+                    items_by_plan[it["care_plan_id"]].append(item)
             meds_by_plan: Dict[str, List[Dict[str, Any]]] = {i: [] for i in ids}
             if ids and _table_exists(conn, "wa_care_medications"):
                 # Só metadados (referência oficial, status, se necessário); a instrução ao paciente (cifrada) nunca sai.

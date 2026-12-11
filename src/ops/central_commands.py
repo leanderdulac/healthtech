@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from src.ops.central_store import (
@@ -716,5 +717,283 @@ def update_care_plan(care_plan_id: str, body: Dict[str, Any], *, engine=None) ->
                 _event(conn, "CARE_PLAN", plan_id, {"ACTIVE": "PLAN_ACTIVATED", "COMPLETED": "PLAN_COMPLETED"}.get(new_status, "PLAN_RETURNED_TO_DRAFT"),
                        actor, WEB_SOURCE, None, now)
             return {"care_plan_id": plan_id, "status": new_status, "version": current + 1, "event_id": event_id, "replayed": False}
+
+    return _run(tx)
+
+
+# --------------------------------------------------------------------------- consultas/visitas (015)
+# A Central Operacional é a fonte oficial das consultas (UBS_APPOINTMENT) e visitas (ACS_VISIT) do plano: a equipe
+# confirma, remarca ou cancela; o Core grava o evento oficial no item (008 + 015), ajusta a agenda de lembretes do
+# WhatsApp e nunca deixa sair lembrete de consulta antiga, cancelada ou já ocorrida.
+
+APPOINTMENT_COMMANDS = ("CONFIRM", "RESCHEDULE", "CANCEL")
+APPOINTMENT_TYPES = ("UBS_APPOINTMENT", "ACS_VISIT")
+# Texto padrão ao paciente (decisão Next2U 11/12/2026), aprovado por quem confirma.
+APPOINTMENT_DEFAULT_CONTENT = {"UBS_APPOINTMENT": "Consulta na UBS", "ACS_VISIT": "Visita domiciliar da UBS"}
+APPOINTMENT_ACTIONS = {"CONFIRM": "APPOINTMENT_CONFIRMED", "RESCHEDULE": "APPOINTMENT_RESCHEDULED", "CANCEL": "APPOINTMENT_CANCELLED"}
+APPOINTMENT_STATES = {"CONFIRM": "CONFIRMED", "RESCHEDULE": "RESCHEDULED", "CANCEL": "CANCELLED"}
+APPOINTMENT_TZ = "America/Sao_Paulo"
+LOCATION_MAX = 120
+MAX_REMINDER_TIMES = 3
+MAX_APPOINTMENT_DAYS_AHEAD = 366
+
+
+def _appointment_at(value: Any) -> Any:
+    """Data/hora da consulta: ISO 8601 COM fuso (a Web manda -03:00); guardada em UTC."""
+    if not isinstance(value, str) or len(value) > 40 or "T" not in value:
+        raise CentralValidationError("scheduled_at inválido")
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise CentralValidationError("scheduled_at inválido") from exc
+    if parsed.tzinfo is None:
+        raise CentralValidationError("scheduled_at precisa de fuso (ex.: -03:00)")
+    now = utcnow()
+    if parsed <= now:
+        raise CentralValidationError("scheduled_at no passado")
+    if parsed > now + timedelta(days=MAX_APPOINTMENT_DAYS_AHEAD):
+        raise CentralValidationError("scheduled_at distante demais")
+    return parsed
+
+
+def _reminder_times(care, value: Any) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_REMINDER_TIMES:
+        raise CentralValidationError("reminder_times inválido")
+    try:
+        times = sorted({care.parse_hhmm(v if isinstance(v, str) else "") for v in value})
+    except care.CareValidationError as exc:
+        raise CentralValidationError("reminder_times inválido") from exc
+    return [t.strftime("%H:%M") for t in times]
+
+
+def _location(care, value: Any, required: bool) -> Optional[str]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise CentralValidationError("location obrigatório")
+        return None
+    if not isinstance(value, str):
+        raise CentralValidationError("location inválido")
+    try:
+        return care._guard_patient_text(value, "location", LOCATION_MAX)
+    except care.CareValidationError as exc:
+        raise CentralValidationError("location inválido") from exc
+
+
+def _protocol(care, value: Any) -> Optional[str]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str):
+        raise CentralValidationError("protocol inválido")
+    try:
+        return care.validate_official_id(value.strip(), "protocol")
+    except care.CareValidationError as exc:
+        raise CentralValidationError("protocol inválido") from exc
+
+
+def _when_text(care, at, location: Optional[str]) -> str:
+    local = at.astimezone(care.tz_offset(APPOINTMENT_TZ))
+    text_value = f"{local:%d/%m/%Y} às {local:%H:%M}"
+    return f"{text_value}, {location}" if location else text_value
+
+
+def _reminder_blocks(conn, care, plan: Dict[str, Any], item_id: str, at) -> List[str]:
+    """Por que o lembrete ainda não sai (códigos; a consulta fica registrada mesmo assim)."""
+    from sqlalchemy import text
+
+    reasons: List[str] = []
+    if plan["status"] != "ACTIVE":
+        reasons.append("PLAN_NOT_ACTIVE")
+    if not care._active_selection(conn, plan["patient_ref"]):
+        reasons.append("PATIENT_NOT_SELECTED")
+    if not care._consents_for(conn, plan["patient_ref"], "CARE_PLAN"):
+        reasons.append("NO_WHATSAPP_CONSENT")
+    sched = conn.execute(
+        text("SELECT schedule_id FROM wa_care_schedules WHERE target_kind='CARE_ITEM' AND target_id=:id AND status='ACTIVE'"),
+        {"id": item_id},
+    ).fetchone()
+    if sched is None:
+        reasons.append("NO_REMINDER_SCHEDULE")
+    return reasons
+
+
+def _create_appointment_schedule(conn, care, plan: Dict[str, Any], item_id: str, times: List[str], at, actor: str,
+                                 now) -> Optional[str]:
+    """Agenda de lembretes do item: só no dia anterior e no dia da consulta, até o horário dela (valid_until).
+    Devolve o código do bloqueio quando não dá para criar (a consulta continua registrada)."""
+    from sqlalchemy import text
+
+    if not times:
+        return "NO_REMINDER_TIMES"
+    settings = care._settings()
+    w_start, w_end = care._window(settings)
+    if any(not (w_start <= care.parse_hhmm(t) <= w_end) for t in times):
+        raise CentralValidationError("reminder_times fora da janela de envio")
+    tz = care.tz_offset(APPOINTMENT_TZ)
+    local_day_before = at.astimezone(tz).date() - timedelta(days=1)
+    valid_from = max(now, datetime.combine(local_day_before, time(0, 0), tzinfo=tz).astimezone(timezone.utc))
+    if valid_from >= at:
+        return "APPOINTMENT_TOO_SOON"
+    active = conn.execute(
+        text("SELECT local_times FROM wa_care_schedules WHERE patient_ref=:pid AND status='ACTIVE'"), {"pid": plan["patient_ref"]}
+    ).mappings().fetchall()
+    per_day = len(times) + sum(len((s["local_times"] or "").split(",")) for s in active)
+    if per_day > int(settings.whatsapp_care_plan_max_per_patient_day):
+        return "DAILY_LIMIT"
+    sid = care.new_id("sch")
+    conn.execute(
+        text("INSERT INTO wa_care_schedules (schedule_id, patient_ref, care_plan_id, target_kind, target_id, local_times, "
+             "days_of_week, timezone, valid_from, valid_until, status, created_by, created_at, updated_at) VALUES "
+             "(:sid, :pid, :plan, 'CARE_ITEM', :tid, :times, '1,2,3,4,5,6,7', :tz, :vf, :vu, 'ACTIVE', :by, :now, :now)"),
+        {"sid": sid, "pid": plan["patient_ref"], "plan": plan["care_plan_id"], "tid": item_id, "times": ",".join(times),
+         "tz": APPOINTMENT_TZ, "vf": care.iso(valid_from), "vu": care.iso(at), "by": actor, "now": care.iso(now)},
+    )
+    return None
+
+
+def appointment_command(care_plan_id: str, care_plan_item_id: str, body: Dict[str, Any], *, engine=None) -> Dict[str, Any]:
+    """CONFIRM, RESCHEDULE ou CANCEL da consulta/visita de um item do plano (território conferido na transação)."""
+    from sqlalchemy import text
+    from src.ops.central_store import appointment_schema_ready_conn
+
+    care = _care()
+    plan_id = _id(care_plan_id, "care_plan_id")
+    item_id = _id(care_plan_item_id, "care_plan_item_id")
+    command = _one(body.get("command"), APPOINTMENT_COMMANDS, "command")
+    actor = _actor(body.get("actor_ref"))
+    correlation = _id(body.get("correlation_id"), "correlation_id")
+    scopes = _scopes(body.get("territories"))
+    expected = _version(body.get("expected_version"))
+    if expected is None:
+        raise CentralValidationError("expected_version obrigatório")
+    expected_revision = body.get("expected_revision")
+    if command != "CONFIRM":
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 1:
+            raise CentralValidationError("expected_revision obrigatório")
+    elif expected_revision is not None and (not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0):
+        raise CentralValidationError("expected_revision inválido")
+    note = _note(body.get("note"))
+    if command == "CANCEL":
+        for key in ("scheduled_at", "location", "protocol", "reminder_times"):
+            if body.get(key) is not None:
+                raise CentralValidationError(f"{key} não vale para CANCEL")
+        at = location = protocol = None
+        times: List[str] = []
+    else:
+        at = _appointment_at(body.get("scheduled_at"))
+        location = _location(care, body.get("location"), required=True)
+        protocol = _protocol(care, body.get("protocol"))
+        times = _reminder_times(care, body.get("reminder_times"))
+    engine = engine or _engine()
+
+    def result(_conn, plan_version: int, event_id: str, replayed: bool, state: Optional[str], revision: int,
+               blocked: List[str]) -> Dict[str, Any]:
+        return {"care_plan_id": plan_id, "care_plan_item_id": item_id, "status": state or "NONE", "version": plan_version,
+                "event_id": event_id, "replayed": replayed, "event_revision": revision, "blocked_reasons": blocked}
+
+    def tx():
+        with engine.begin() as conn:
+            _require_details(conn)
+            if not appointment_schema_ready_conn(conn):
+                raise OperationalDbUnavailable("migração 015 ausente")
+            previous = _replayed(conn, correlation, "CARE_PLAN")
+            if previous:
+                if previous["entity_id"] != plan_id:
+                    raise CentralConflict("correlation_id já usado em outro registro")
+                plan_row = conn.execute(text("SELECT * FROM wa_care_plans WHERE care_plan_id=:id"), {"id": plan_id}).mappings().fetchone()
+                it = conn.execute(text("SELECT event_state, event_revision FROM wa_care_plan_items WHERE care_plan_item_id=:id"),
+                                  {"id": item_id}).mappings().fetchone()
+                blocked = _reminder_blocks(conn, care, dict(plan_row), item_id, utcnow()) if it and it["event_state"] != "CANCELLED" else []
+                return result(conn, int(plan_row["plan_version"]), previous["event_id"], True, it["event_state"] if it else None,
+                              int(it["event_revision"] or 0) if it else 0, blocked)
+            plan_row = conn.execute(text("SELECT * FROM wa_care_plans WHERE care_plan_id=:id"), {"id": plan_id}).mappings().fetchone()
+            plan = dict(plan_row) if plan_row else None
+            pid = _plan_patient(conn, care, plan) if plan else None
+            e = _enrollment(conn, pid) if pid else None
+            if not e or not in_territory(scopes, e["municipality_id"], e["ubs_id"], e["microarea_id"]):
+                raise CentralNotFound("plano não encontrado")
+            item_row = conn.execute(text("SELECT * FROM wa_care_plan_items WHERE care_plan_item_id=:id"), {"id": item_id}).mappings().fetchone()
+            if not item_row or item_row["care_plan_id"] != plan_id:
+                raise CentralNotFound("item não encontrado")
+            item = dict(item_row)
+            if item["care_type"] not in APPOINTMENT_TYPES:
+                raise CentralValidationError("item não é consulta nem visita")
+            current = int(plan["plan_version"] or 1)
+            if expected != current:
+                raise CentralConflict("versão do plano mudou")
+            if plan["status"] == "COMPLETED":
+                raise CentralConflict("plano concluído")
+            state = item.get("event_state")
+            revision = int(item.get("event_revision") or 0)
+            if command == "CONFIRM":
+                if state in ("CONFIRMED", "RESCHEDULED"):
+                    raise CentralConflict("consulta já confirmada; use remarcar")
+                if item["status"] == "COMPLETED":
+                    raise CentralConflict("item concluído")
+                if expected_revision is not None and expected_revision != revision:
+                    raise CentralConflict("consulta mudou")
+            else:
+                if state not in ("CONFIRMED", "RESCHEDULED"):
+                    raise CentralConflict("não há consulta confirmada")
+                if expected_revision != revision:
+                    raise CentralConflict("consulta mudou")
+                if command == "RESCHEDULE" and item["status"] == "COMPLETED":
+                    raise CentralConflict("item concluído")
+            now = utcnow()
+            now_iso = _iso(now)
+            updated = conn.execute(text("UPDATE wa_care_plans SET plan_version=plan_version+1, updated_at=:now "
+                                        "WHERE care_plan_id=:id AND plan_version=:v"), {"now": now_iso, "id": plan_id, "v": current})
+            if updated.rowcount != 1:
+                raise CentralConflict("versão do plano mudou")
+            # Agenda e lembretes da consulta anterior saem SEMPRE antes de qualquer mudança (nada da data antiga sai).
+            care._schedules_to(conn, "target_kind='CARE_ITEM' AND target_id=:id", {"id": item_id}, "CANCELLED")
+            care._cancel_open_dispatches(
+                conn, "schedule_id IN (SELECT schedule_id FROM wa_care_schedules WHERE target_kind='CARE_ITEM' AND target_id=:id)",
+                {"id": item_id}, f"appointment_{command.lower()}")
+            new_state = APPOINTMENT_STATES[command]
+            new_revision = revision + 1
+            blocked: List[str] = []
+            if command == "CANCEL":
+                # Cancelada: sem confirmação vigente (o item NÃO é concluído; protocolo/data ficam só como histórico).
+                upd = conn.execute(text(
+                    "UPDATE wa_care_plan_items SET event_state='CANCELLED', event_confirmed_at=NULL, event_revision=:rev, "
+                    "event_recorded_by=:actor, updated_at=:now WHERE care_plan_item_id=:id AND event_revision=:old"),
+                    {"rev": new_revision, "actor": actor, "now": now_iso, "id": item_id, "old": revision})
+            else:
+                official = protocol or (item.get("official_event_id") if command == "RESCHEDULE" else None) \
+                    or f"central-apt-{uuid.uuid4().hex[:16]}"
+                content_aad = f"wa_care_plan_items.patient_content:{item_id}"
+                content = care._open(item.get("patient_content_enc"), content_aad)
+                approved = bool(content and item.get("content_approved_by") and item.get("content_approved_at"))
+                content_sql, params = "", {}
+                if not approved:
+                    default = APPOINTMENT_DEFAULT_CONTENT[item["care_type"]]
+                    content_version = int(item.get("content_version") or 1) + (1 if content and content != default else 0)
+                    content_sql = (", patient_content_enc=:content, content_version=:cver, content_approved_by=:actor, "
+                                   "content_approved_at=:now")
+                    params = {"content": care._seal(default, content_aad), "cver": content_version}
+                upd = conn.execute(text(
+                    "UPDATE wa_care_plan_items SET official_event_id=:ev, event_confirmed_at=:now, event_when_enc=:when, "
+                    "event_scheduled_at=:at, event_location_enc=:loc, event_state=:st, event_revision=:rev, event_recorded_by=:actor, "
+                    f"updated_at=:now{content_sql} WHERE care_plan_item_id=:id AND event_revision=:old"),
+                    {"ev": official, "now": now_iso, "when": care._seal(_when_text(care, at, location), f"wa_care_plan_items.event_when:{item_id}"),
+                     "at": care.iso(at), "loc": care._seal(location, f"wa_care_plan_items.event_location:{item_id}"), "st": new_state,
+                     "rev": new_revision, "actor": actor, "id": item_id, "old": revision, **params})
+            if upd.rowcount != 1:
+                raise CentralConflict("consulta mudou")
+            if command != "CANCEL":
+                code = _create_appointment_schedule(conn, care, plan, item_id, times, at, actor, now)
+                plan["plan_version"] = current + 1
+                blocked = _reminder_blocks(conn, care, plan, item_id, now)
+                if code and code not in blocked:
+                    blocked.insert(0, code)
+            event_id = _primary(conn, entity_type="CARE_PLAN", entity_id=plan_id, action=APPOINTMENT_ACTIONS[command],
+                                command=f"{command}_APPOINTMENT", actor=actor, correlation_id=correlation,
+                                reason_code=item["care_type"], note=note, at=now)
+            return result(conn, current + 1, event_id, False, new_state, new_revision, blocked)
 
     return _run(tx)
