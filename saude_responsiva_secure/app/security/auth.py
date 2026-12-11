@@ -14,7 +14,7 @@ Chaves (exatas, comparadas com hmac.compare_digest — sem prefix matching):
   - READ_API_KEY → wearables:read
   - SMCLICK_READ_API_KEY → wearables:read (exclusiva do SM Click)
   - SMCLICK_CARE_PLAN_API_KEY → whatsapp:care_plan (SM Click; separada da de leitura)
-  - CARE_PLAN_WRITE_API_KEY → care_plan:write (BFF da Web)
+  - CARE_PLAN_WRITE_API_KEY → care_plan:write + central:write (BFF da Web: plano WhatsApp e ações da Central)
 
 A chave de leitura do SM Click NUNCA ganha whatsapp:care_plan: ver um paciente
 não autoriza enviar conteúdo a ele por WhatsApp.
@@ -58,8 +58,9 @@ def _session_scopes(value):
 
 CARE_PLAN_WRITE_SCOPE = "care_plan:write"
 WHATSAPP_CARE_PLAN_SCOPE = "whatsapp:care_plan"
+CENTRAL_WRITE_SCOPE = "central:write"
 ALL_SCOPES = frozenset(
-    {"wearables:write", "wearables:read", "admin", CARE_PLAN_WRITE_SCOPE, WHATSAPP_CARE_PLAN_SCOPE}
+    {"wearables:write", "wearables:read", "admin", CARE_PLAN_WRITE_SCOPE, WHATSAPP_CARE_PLAN_SCOPE, CENTRAL_WRITE_SCOPE}
 )
 
 API_KEY_HEADER_NAME = "X-API-Key"
@@ -142,6 +143,7 @@ def get_key_scopes(provided_key: Optional[str], settings: Optional[Settings] = N
 
     if care_write_key and _safe_eq(provided_key, care_write_key):
         scopes.add(CARE_PLAN_WRITE_SCOPE)
+        scopes.add(CENTRAL_WRITE_SCOPE)
 
     # Dev-only: chaves de teste longas usadas nos testes unitários (nunca em prod)
     if not settings.is_production:
@@ -150,7 +152,7 @@ def get_key_scopes(provided_key: Optional[str], settings: Optional[Settings] = N
             "ht_ingest_test_key_32chars_long_token": {"wearables:write"},
             "ht_read_test_key_32chars_long_token": {"wearables:read"},
             "ht_smclick_care_test_key_32chars_token": {WHATSAPP_CARE_PLAN_SCOPE},
-            "ht_care_write_test_key_32chars_token": {CARE_PLAN_WRITE_SCOPE},
+            "ht_care_write_test_key_32chars_token": {CARE_PLAN_WRITE_SCOPE, CENTRAL_WRITE_SCOPE},
         }
         if provided_key in dev_map:
             scopes.update(dev_map[provided_key])

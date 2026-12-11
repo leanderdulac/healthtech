@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 MIGRATION_NAME = "010_central_operacional.sql"
 MATRIX_OCCURRENCES_MIGRATION = "012_ops_matrix_occurrences.sql"
+RECORD_DETAILS_MIGRATION = "014_ops_record_details.sql"
 ALERT_STATUSES = ("NEW", "IN_REVIEW", "AWAITING_RT", "ESCALATED", "CLOSED")
 RISK_LEVELS = ("LOW", "MODERATE", "HIGH", "CRITICAL")
 HOSPITALIZATION_STATUSES = ("HOSPITALIZED", "DISCHARGED")
@@ -159,14 +160,15 @@ def _to_sqlite(stmt: str) -> str:
 
 
 def apply_schema(engine=None, *, confirm: bool = False) -> str:
-    """Cria as tabelas da 010 e da 012 (ocorrências da matriz). Em Postgres exige ``confirm=True`` (nunca no boot)."""
+    """Cria as tabelas da 010, da 012 (ocorrências da matriz) e da 014 (detalhes das ações da Web).
+    Em Postgres exige ``confirm=True`` (nunca no boot)."""
     from sqlalchemy import text
 
     engine = engine or _engine()
     dialect = _dialect(engine)
     if dialect != "sqlite" and not confirm:
-        raise OperationalDbUnavailable("Migrações 010/012 só com confirmação explícita.")
-    for name in (MIGRATION_NAME, MATRIX_OCCURRENCES_MIGRATION):
+        raise OperationalDbUnavailable("Migrações 010/012/014 só com confirmação explícita.")
+    for name in (MIGRATION_NAME, MATRIX_OCCURRENCES_MIGRATION, RECORD_DETAILS_MIGRATION):
         sql = migration_sql_path(name).read_text(encoding="utf-8")
         with engine.begin() as conn:
             for stmt in _split_sql(sql):
@@ -186,6 +188,13 @@ def schema_ready(engine=None) -> bool:
     )
     with engine.connect() as conn:
         return conn.execute(text(query)).fetchone() is not None
+
+
+def details_schema_ready(engine=None) -> bool:
+    """014 aplicada (correlação + nota cifrada das ações da Web)."""
+    engine = engine or _engine()
+    with engine.connect() as conn:
+        return _table_exists(conn, "ops_record_details")
 
 
 def matrix_schema_ready(engine=None) -> bool:
@@ -655,9 +664,26 @@ def _events(conn, entity_type: str, ids: Iterable[str]) -> Dict[str, List[Dict[s
         ).bindparams(bindparam("ids", expanding=True)),
         {"et": entity_type, "ids": ids},
     ).mappings().fetchall()
+    details: Dict[str, Dict[str, Any]] = {}
+    if rows and _table_exists(conn, "ops_record_details"):
+        # 014: motivo + nota cifrada + profissional das ações da Web (só para quem já leu pelo território autorizado).
+        from src.ops.central_commands import open_note
+
+        for d in conn.execute(
+            text("SELECT event_id, reason_code, note_enc, actor_ref FROM ops_record_details WHERE event_id IN :ids")
+            .bindparams(bindparam("ids", expanding=True)),
+            {"ids": [r["event_id"] for r in rows]},
+        ).mappings().fetchall():
+            details[d["event_id"]] = dict(d)
     for r in rows:
-        out[r["entity_id"]].append({"event_id": r["event_id"], "action": r["action"], "source": r["source"],
-                                    "demo_seed": bool(r["seed_tag"]), "at": _iso(r["occurred_at"])})
+        item = {"event_id": r["event_id"], "action": r["action"], "source": r["source"],
+                "demo_seed": bool(r["seed_tag"]), "at": _iso(r["occurred_at"])}
+        d = details.get(r["event_id"])
+        if d:
+            actor = d["actor_ref"] or ""
+            item.update(reason_code=d["reason_code"], note=open_note(d["note_enc"], r["event_id"]),
+                        actor_professional_id=actor[4:] if actor.startswith("web:") else None)
+        out[r["entity_id"]].append(item)
     return out
 
 
@@ -888,6 +914,19 @@ def list_care_plans(territories: Sequence[TerritoryScope], limit: int = 50, offs
                         "official_event_id": it["official_event_id"], "event_confirmed_at": _iso(it["event_confirmed_at"]),
                         "updated_at": _iso(it["updated_at"]),
                     })
+            meds_by_plan: Dict[str, List[Dict[str, Any]]] = {i: [] for i in ids}
+            if ids and _table_exists(conn, "wa_care_medications"):
+                # Só metadados (referência oficial, status, se necessário); a instrução ao paciente (cifrada) nunca sai.
+                for m in conn.execute(
+                    text("SELECT medication_entry_id, care_plan_id, official_orientation_ref, as_needed, status, instruction_version, updated_at "
+                         "FROM wa_care_medications WHERE care_plan_id IN :ids ORDER BY medication_entry_id").bindparams(bindparam("ids", expanding=True)),
+                    {"ids": ids},
+                ).mappings().fetchall():
+                    meds_by_plan[m["care_plan_id"]].append({
+                        "medication_entry_id": m["medication_entry_id"], "official_orientation_ref": m["official_orientation_ref"],
+                        "as_needed": bool(m["as_needed"]), "status": m["status"], "instruction_version": int(m["instruction_version"] or 1),
+                        "updated_at": _iso(m["updated_at"]),
+                    })
             events = _events(conn, "CARE_PLAN", ids) if schema_ready_conn(conn) else {i: [] for i in ids}
     except OperationalDbUnavailable:
         raise
@@ -903,7 +942,8 @@ def list_care_plans(territories: Sequence[TerritoryScope], limit: int = 50, offs
             "hospitalization_id": p["hospitalization_id"], "transition_id": p["transition_id"], "version": int(p["plan_version"] or 1),
             "responsible_professional_id": p["responsible_professional_id"], "created_by": p["created_by"],
             "created_at": _iso(p["created_at"]), "updated_at": _iso(p["updated_at"]),
-            "items": items_by_plan.get(p["care_plan_id"], []), "events": events.get(p["care_plan_id"], []),
+            "items": items_by_plan.get(p["care_plan_id"], []), "medications": meds_by_plan.get(p["care_plan_id"], []),
+            "events": events.get(p["care_plan_id"], []),
             "patient": _patient(e, e["patient_id"]),
         })
     return out, total
