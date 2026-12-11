@@ -6,7 +6,8 @@ ANTES de LIMIT/OFFSET; sem território → 422 (fail-closed, inclusive para admi
 autoriza o profissional no Identity (atribuições + capability) e audita antes de chamar aqui.
 
 Escrita (``central:write``, chave de escrita do BFF da Web): POST /api/v1/alerts/{id}/commands,
-POST /api/v1/care-plans, POST /api/v1/care-plans/{id}/commands e POST /api/v1/care-transitions/{id}/commands.
+POST /api/v1/care-plans, POST /api/v1/care-plans/{id}/commands, POST /api/v1/care-plans/{id}/items/{item}/appointment
+(consulta/visita: CONFIRM, RESCHEDULE, CANCEL; migração 015) e POST /api/v1/care-transitions/{id}/commands.
 O corpo traz ``actor_ref`` (web:<professional_id>), ``correlation_id`` (auditoria do Identity) e ``territories``
 (território autorizado); o Core confere o território do registro na mesma transação (fora → 404).
 """
@@ -143,6 +144,14 @@ def post_care_plan_command(care_plan_id: str, payload: Dict[str, Any] = Body(...
                            _api_key: str = Depends(require_scope(CENTRAL_WRITE_SCOPE))):
     """Edita status, itens, medicações, metas ou nota de um plano do território autorizado."""
     return _command(commands.update_care_plan, care_plan_id, _body(payload))
+
+
+@router.post("/care-plans/{care_plan_id}/items/{care_plan_item_id}/appointment")
+def post_care_plan_appointment(care_plan_id: str, care_plan_item_id: str, payload: Dict[str, Any] = Body(...),
+                               _api_key: str = Depends(require_scope(CENTRAL_WRITE_SCOPE))):
+    """Confirma, remarca ou cancela a consulta/visita de um item do plano (Central como fonte oficial; lembretes
+    do WhatsApp seguem a consulta vigente e nunca a antiga/cancelada)."""
+    return _command(commands.appointment_command, care_plan_id, care_plan_item_id, _body(payload))
 
 
 @router.post("/care-transitions/{hospitalization_id}/commands")

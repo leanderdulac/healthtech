@@ -78,6 +78,8 @@ class ItemIn(BaseModel):
     official_event_id: Optional[str] = Field(default=None, max_length=128)
     event_confirmed_at: Optional[str] = None
     event_when_text: Optional[str] = Field(default=None, max_length=200)
+    # Data/hora exata do evento (ISO 8601 com fuso). Só gravada com a migração 015 aplicada.
+    event_scheduled_at: Optional[str] = None
 
 
 class MedicationIn(BaseModel):
