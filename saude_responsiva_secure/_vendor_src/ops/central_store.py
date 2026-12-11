@@ -187,6 +187,18 @@ def schema_ready(engine=None) -> bool:
 # --------------------------------------------------------------------------- escrita rastreável
 
 
+_LAST_NS = 0
+
+
+def _event_id() -> str:
+    """Ordenável pela ordem de gravação (desempate de eventos com o mesmo occurred_at)."""
+    global _LAST_NS
+    import time
+
+    _LAST_NS = max(time.time_ns(), _LAST_NS + 1)
+    return f"evt_{_LAST_NS:020d}_{uuid.uuid4().hex[:8]}"
+
+
 def _event(conn, entity_type: str, entity_id: str, action: str, actor: str, source: str, seed_tag: Optional[str], at: datetime) -> None:
     from sqlalchemy import text
 
@@ -195,7 +207,7 @@ def _event(conn, entity_type: str, entity_id: str, action: str, actor: str, sour
             "INSERT INTO ops_record_events (event_id, entity_type, entity_id, action, actor_ref, source, seed_tag, occurred_at) "
             "VALUES (:id, :et, :eid, :action, :actor, :source, :seed, :at)"
         ),
-        {"id": f"evt_{uuid.uuid4().hex}", "et": entity_type, "eid": entity_id, "action": action,
+        {"id": _event_id(), "et": entity_type, "eid": entity_id, "action": action,
          "actor": actor, "source": source, "seed": seed_tag, "at": _iso(at)},
     )
 
