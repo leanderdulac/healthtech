@@ -385,3 +385,54 @@ def test_wearable_api_hypertensive_crisis_with_explicit_bp():
     assert ca["is_true_alert"] is True
     assert ca["severity"] == "critico"
     assert ca.get("primary_rule_id") is not None
+
+
+def test_off_wrist_previous_frame_does_not_confirm_next_reading():
+    """Leitura fora do pulso não vira 'leitura anterior' (não confirma nem dá glicemia prévia)."""
+    from src.clinical_intelligence.alert_ingest import (
+        attach_previous_reading,
+        measured_previous_from_frame,
+    )
+
+    worn = {
+        "timestamp": "2026-10-09T15:00:00Z",
+        "raw_telemetry": {"heart_rate_bpm": 80, "spo2_percent": 98.0, "wear_status": True},
+    }
+    assert measured_previous_from_frame(worn)["spo2"] == 98.0
+
+    off_flag = {
+        "timestamp": "2026-10-09T15:00:00Z",
+        "raw_telemetry": {"heart_rate_bpm": 80, "spo2_percent": 98.0, "wear_status": False},
+    }
+    assert measured_previous_from_frame(off_flag) is None
+
+    off_quality = {
+        "timestamp": "2026-10-09T15:00:00Z",
+        "raw_telemetry": {"heart_rate_bpm": 80, "spo2_percent": 98.0},
+        "clinical_alerts": {"source_meta": {"quality": {"reasons": ["wear_off"]}}},
+    }
+    assert measured_previous_from_frame(off_quality) is None
+
+    payload = {"timestamp": "2026-10-09T15:10:00Z", "heart_rate": 81}
+    assert "previous_reading" not in attach_previous_reading(payload, off_flag)
+    assert attach_previous_reading(payload, worn)["previous_reading"]["spo2"] == 98.0
+
+
+def test_bp_method_is_provenance_only():
+    """bp_method do relógio entra no source_meta sem mudar a confiabilidade da PA."""
+    _v, meta = vitals_from_ingest_context(
+        heart_rate=80,
+        raw_telemetry={"blood_pressure_sys": 150, "blood_pressure_dia": 95, "bp_method": "ppg_public"},
+    )
+    assert meta["bp_source"] == "measured"
+    assert meta["bp_reliable"] is True
+    assert meta["bp_method"] == "ppg_public"
+
+    _v, meta = vitals_from_ingest_context(
+        heart_rate=80,
+        raw_telemetry={"blood_pressure_sys": 150, "blood_pressure_dia": 95, "bp_method": "inventado"},
+    )
+    assert "bp_method" not in meta
+
+    _v, meta = vitals_from_ingest_context(heart_rate=80, raw_telemetry={"bp_method": "ppg_private"})
+    assert "bp_method" not in meta  # sem PA medida, não há método a registrar
