@@ -111,3 +111,13 @@ que abre o Universal Login direto na tela de redefinição, além de mensagens p
   JSON inválido é ignorado (log de aviso). Só rótulos/IDs, nunca dado de paciente.
 - Mesmo portão das demais rotas de convite: `ACS_INVITES_ENABLED` + escopo `admin`. O filtro por
   escopo do usuário é feito pelo BFF do web; a validação final continua no `POST` de convite.
+
+
+## Acesso Web da enfermeira convidada (reconciliação com o Identity)
+
+- `GET /api/v1/admin/acs/invites/web-access` (escopo `admin`, `no-store`) devolve `{"items":[{invite_id, subject, status, assignments}]}`:
+  o `subject` Auth0, a lotação do convite e a situação efetiva (`PENDING`, `ACCEPTED`, `EXPIRED`, `REVOKED`). Sem e-mail,
+  nome ou dado de paciente. Quem consome é o executor do Identity (next2u-web, comando `sync-invites`), que concede/encerra
+  o acesso ao painel Web só para o território do convite (`patient:read` + `wearable:read`; nunca `acs:invite:manage`).
+- `GET /api/v1/patients` aceita `microarea_id` (repetível, pareado por índice com `ubs_id`; vazio = UBS inteira; microárea
+  sem UBS no mesmo índice = 400). O filtro roda no SQL antes da paginação e cada paciente volta com `microarea_id`.
