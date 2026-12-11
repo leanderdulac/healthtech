@@ -400,6 +400,26 @@ def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
     return values
 
 
+_ENROLLMENT_HAS_ID: dict[str, bool] = {}
+
+
+def _enrollments_have_id_column(conn) -> bool:
+    """O schema de produção de ``enrollments`` (dono: painel) tem ``id TEXT NOT NULL``
+    sem DEFAULT, além de ``patient_id``. Sem preencher ``id`` o INSERT do cadastro
+    falha com NOT NULL. Detecta a coluna (cache por engine) para continuar
+    compatível com schemas que não a possuem."""
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_ID:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001  # pragma: no cover - introspecção indisponível
+            return False
+        _ENROLLMENT_HAS_ID[key] = "id" in cols
+    return _ENROLLMENT_HAS_ID[key]
+
+
 def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> dict[str, Any]:
     from sqlalchemy import text
 
@@ -422,6 +442,9 @@ def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> di
     for f in ("programs", "diseases"):
         values.setdefault(f, _list_param(conn, []))
     values.setdefault("isolation_social", False)
+    if _enrollments_have_id_column(conn):
+        # Mesmo valor do patient_id (padrão das linhas já existentes em produção).
+        values["id"] = patient_id
     cols = ", ".join(values)
     conn.execute(text(f"INSERT INTO enrollments ({cols}) VALUES ({', '.join(':' + c for c in values)})"), values)
     _audit(conn, principal.actor_ref, "patient.create", "patient", ref_hash("pat", patient_id), "ok")

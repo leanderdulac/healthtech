@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.acs import records, store
 from src.acs.auth import (
@@ -56,6 +56,25 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+_PHONE_FORMATTING = str.maketrans("", "", " ().-\t")
+
+
+def _optional_phone(value: Any) -> Any:
+    """Telefone é opcional no cadastro: vazio/só espaços vira ``None``.
+
+    Máscaras comuns (``(31) 98888-1032``) são normalizadas para dígitos; o formato
+    (8–15 dígitos, ``+`` opcional) continua validado quando o campo é preenchido.
+    """
+    if isinstance(value, str):
+        cleaned = value.strip().translate(_PHONE_FORMATTING)
+        return cleaned or None
+    return value
+
+
+def _strip_text(value: Any) -> Any:
+    return value.strip() if isinstance(value, str) else value
+
+
 class TerritoryOut(BaseModel):
     municipality_id: str
     ubs_id: str
@@ -79,6 +98,18 @@ class PatientCreate(Strict):
     ubs_id: str = TerritoryId
     microarea_id: str = TerritoryId
 
+    # Cadastro mínimo: só o nome e o território (validado contra a lotação do ACS)
+    # são obrigatórios. Demais campos cadastrais são opcionais (ausente/null/"").
+    @field_validator("phone", "caregiver_phone", mode="before")
+    @classmethod
+    def _normalize_phone(cls, value: Any) -> Any:
+        return _optional_phone(value)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Any) -> Any:
+        return _strip_text(value)
+
 
 class PatientPatch(Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
@@ -90,6 +121,17 @@ class PatientPatch(Strict):
     municipality_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
     ubs_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
     microarea_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+    # PATCH: telefone vazio limpa o campo (None); nome continua exigindo 2+ caracteres.
+    @field_validator("phone", "caregiver_phone", mode="before")
+    @classmethod
+    def _normalize_phone(cls, value: Any) -> Any:
+        return _optional_phone(value)
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: Any) -> Any:
+        return _strip_text(value)
 
 
 class VisitCreate(Strict):
