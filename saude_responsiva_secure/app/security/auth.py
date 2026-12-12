@@ -167,6 +167,29 @@ def verify_api_key(provided: Optional[str], settings: Optional[Settings] = None)
     return len(get_key_scopes(provided, settings)) > 0
 
 
+
+def _resolve_credential(request, x_api_key, required_scope, verify, scopes_of):
+    """Credencial efetiva da requisição: chave do header ou sessão do painel.
+
+    - chave válida com o escopo pedido → a chave (clientes de API seguem iguais);
+    - senão, sessão válida do painel com o escopo → a sessão. Isso cobre o
+      navegador logado que ainda guarda uma chave antiga/rotacionada no
+      localStorage: a chave recusada não derruba quem já entrou no painel;
+    - sem sessão → devolve a própria chave (o chamador responde 401/403).
+    A chave recusada nunca é logada.
+    """
+    if x_api_key and verify(x_api_key) and required_scope in scopes_of(x_api_key):
+        return x_api_key
+    session = _session_principal(request)
+    if session is not None and (
+        not x_api_key
+        or not verify(x_api_key)
+        or required_scope in scopes_of(session)
+    ):
+        return session
+    return x_api_key
+
+
 async def require_api_key(
     x_api_key: Optional[str] = Security(api_key_header),
     settings: Settings = Depends(get_settings),
@@ -188,8 +211,13 @@ def require_scope(required_scope: str) -> Callable:
         x_api_key: Optional[str] = Security(api_key_header),
         settings: Settings = Depends(get_settings),
     ) -> str:
-        if not x_api_key:
-            x_api_key = _session_principal(request)
+        x_api_key = _resolve_credential(
+            request,
+            x_api_key,
+            required_scope,
+            lambda key: verify_api_key(key, settings),
+            lambda key: get_key_scopes(key, settings),
+        )
         if settings.is_auth_disabled:
             return x_api_key or "dev_bypass_key"
 
@@ -256,8 +284,13 @@ def require_patient_access(required_scope: str = "wearables:read") -> Callable:
         x_api_key: Optional[str] = Security(api_key_header),
         settings: Settings = Depends(get_settings),
     ) -> str:
-        if not x_api_key:
-            x_api_key = _session_principal(request)
+        x_api_key = _resolve_credential(
+            request,
+            x_api_key,
+            required_scope,
+            lambda key: verify_api_key(key, settings),
+            lambda key: get_key_scopes(key, settings),
+        )
         if settings.is_auth_disabled:
             return x_api_key or "dev_bypass_key"
 

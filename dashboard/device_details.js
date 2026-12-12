@@ -376,6 +376,27 @@
         };
     }
 
+
+    /**
+     * Headers de leitura do painel. Com sessão do painel (login), a sessão em
+     * cookie é a credencial: a chave salva no navegador NÃO vai junto — uma chave
+     * antiga/rotacionada no localStorage não pode travar quem já entrou.
+     * Sem sessão, segue o modo de chave (clientes/operadores com X-API-Key).
+     */
+    function buildReadHeaders(apiKey, hasSession, base) {
+        const headers = Object.assign({}, base || {});
+        const key = typeof apiKey === "string" ? apiKey.trim() : "";
+        if (key && !hasSession) headers["X-API-Key"] = key;
+        return headers;
+    }
+
+    /** 1ª mensagem do WebSocket: só no modo chave (a sessão já autentica no handshake). */
+    function buildWsAuthMessage(apiKey, hasSession) {
+        const key = typeof apiKey === "string" ? apiKey.trim() : "";
+        if (!key || hasSession) return null;
+        return JSON.stringify({ type: "auth", api_key: key });
+    }
+
     return {
         CLOSE_ANIMATION_MS,
         CADASTRO_NOTE,
@@ -391,6 +412,8 @@
         createDetailsController,
         bindDeviceDetailsPanel,
         OPEN_API_ACCESS_ACTION,
-        SAVE_API_KEY_ACTION
+        SAVE_API_KEY_ACTION,
+        buildReadHeaders,
+        buildWsAuthMessage
     };
 }));

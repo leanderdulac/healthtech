@@ -77,4 +77,16 @@ assert.strictEqual(ctrl.isOpen(), true);
 assert.deepStrictEqual(ctrl.handleKey({ key: "Escape" }), { closed: true });
 assert.strictEqual(ctrl.isOpen(), false);
 
+// Painel logado: a chave salva (antiga/rotacionada) não vai junto com a sessão.
+assert.deepStrictEqual(details.buildReadHeaders("chave-antiga", true, { Accept: "application/json" }), { Accept: "application/json" });
+assert.deepStrictEqual(details.buildReadHeaders("chave-ok", false, { Accept: "application/json" }), { Accept: "application/json", "X-API-Key": "chave-ok" });
+assert.deepStrictEqual(details.buildReadHeaders("", false), {});
+assert.deepStrictEqual(details.buildReadHeaders("  ", false), {});
+const baseHeaders = { Accept: "application/json" };
+details.buildReadHeaders("k", false, baseHeaders);
+assert.deepStrictEqual(baseHeaders, { Accept: "application/json" });
+assert.strictEqual(details.buildWsAuthMessage("chave-antiga", true), null);
+assert.strictEqual(details.buildWsAuthMessage("", false), null);
+assert.deepStrictEqual(JSON.parse(details.buildWsAuthMessage("k1", false)), { type: "auth", api_key: "k1" });
+
 console.log("ok device_details.js");
