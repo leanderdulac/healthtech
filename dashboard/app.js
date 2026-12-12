@@ -69,8 +69,22 @@ document.addEventListener("DOMContentLoaded", () => {
         const scheme = WS_HOST.includes(".run.app") || isHttps ? "wss:" : "ws:";
         return `${scheme}//${WS_HOST}/ws/telemetry`;
     }
+    const detailsHelpers = window.HealthtechDeviceDetails || {};
+    // Com sessão do painel a chave salva no navegador não vai junto (uma chave
+    // antiga/rotacionada no localStorage não pode recusar quem já entrou).
+    function readHeaders(base) {
+        if (typeof detailsHelpers.buildReadHeaders === "function") {
+            return detailsHelpers.buildReadHeaders(apiKey, !!sessionUser, base);
+        }
+        const headers = Object.assign({}, base || {});
+        if (apiKey && !sessionUser) headers["X-API-Key"] = apiKey;
+        return headers;
+    }
     function wsAuthMessage() {
-        return apiKey ? JSON.stringify({ type: "auth", api_key: apiKey }) : null;
+        if (typeof detailsHelpers.buildWsAuthMessage === "function") {
+            return detailsHelpers.buildWsAuthMessage(apiKey, !!sessionUser);
+        }
+        return apiKey && !sessionUser ? JSON.stringify({ type: "auth", api_key: apiKey }) : null;
     }
     let ws = null;
     let isConnected = false;
@@ -792,8 +806,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!hasCredential()) {
             return { ok: false, status: 401, hasKey: false };
         }
-        const headers = { Accept: "application/json" };
-        if (apiKey) headers["X-API-Key"] = apiKey;
+        const viaSession = !!sessionUser;
+        const headers = readHeaders({ Accept: "application/json" });
         const res = await fetch(
             `${API_URL}/api/v1/ops/devices/${encodeURIComponent(id)}`,
             {
@@ -803,6 +817,11 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         );
         if (!res.ok) {
+            if (res.status === 401 && viaSession) {
+                // Sessão expirou: no modo login obrigatório volta para o login.
+                await loadSession();
+                return { ok: false, status: 401, hasKey: !!apiKey && !sessionUser };
+            }
             return { ok: false, status: res.status, hasKey: true };
         }
         const data = await res.json();
@@ -1079,8 +1098,7 @@ document.addEventListener("DOMContentLoaded", () => {
         searchResultsBox.innerHTML = '<div class="no-results">🔍 Buscando contexto...</div>';
 
         try {
-            const headers = { "Content-Type": "application/json" };
-            if (apiKey) headers["X-API-Key"] = apiKey;
+            const headers = readHeaders({ "Content-Type": "application/json" });
 
             const response = await fetch(`${API_URL}/api/search`, {
                 method: "POST",
@@ -1459,8 +1477,7 @@ console.log(data);`
         const sv = parseFloat(document.getElementById("slider-sv")?.value || "70");
 
         try {
-            const headers = { "Content-Type": "application/json" };
-            if (apiKey) headers["X-API-Key"] = apiKey;
+            const headers = readHeaders({ "Content-Type": "application/json" });
             const resp = await fetch(`${API_URL}/api/hemodynamics/simulate_wk4`, {
                 method: "POST",
                 headers,
@@ -1510,8 +1527,7 @@ console.log(data);`
             const critFrac = parseFloat(document.getElementById("inp-crit-frac")?.value || "40") / 100.0;
 
             try {
-                const headers = { "Content-Type": "application/json" };
-                if (apiKey) headers["X-API-Key"] = apiKey;
+                const headers = readHeaders({ "Content-Type": "application/json" });
                 const resp = await fetch(`${API_URL}/api/game_theory/solve_triage`, {
                     method: "POST",
                     headers,

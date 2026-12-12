@@ -47,6 +47,28 @@ def _session_scopes(value):
         return None
     return _dashboard_session.session_scopes_of(value)
 
+
+def _resolve_credential(request, x_api_key, required_scope, verify, scopes_of):
+    """Credencial efetiva da requisição: chave do header ou sessão do painel.
+
+    - chave válida com o escopo pedido → a chave (clientes de API seguem iguais);
+    - senão, sessão válida do painel com o escopo → a sessão. Isso cobre o
+      navegador logado que ainda guarda uma chave antiga/rotacionada no
+      localStorage: a chave recusada não derruba quem já entrou no painel;
+    - sem sessão → devolve a própria chave (o chamador responde 401/403).
+    A chave recusada nunca é logada.
+    """
+    if x_api_key and verify(x_api_key) and required_scope in scopes_of(x_api_key):
+        return x_api_key
+    session = _session_principal(request)
+    if session is not None and (
+        not x_api_key
+        or not verify(x_api_key)
+        or required_scope in scopes_of(session)
+    ):
+        return session
+    return x_api_key
+
 API_KEY_HEADER_NAME = "X-API-Key"
 api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
 
@@ -226,8 +248,9 @@ def require_scope(required_scope: str) -> Callable:
         request: Request,
         x_api_key: Optional[str] = Security(api_key_header),
     ) -> str:
-        if not x_api_key:
-            x_api_key = _session_principal(request)
+        x_api_key = _resolve_credential(
+            request, x_api_key, required_scope, verify_api_key, get_key_scopes
+        )
         if auth_disabled():
             return x_api_key or "dev_bypass_key"
 
@@ -327,8 +350,9 @@ def require_patient_access(required_scope: str = "wearables:read") -> Callable:
         request: Request,
         x_api_key: Optional[str] = Security(api_key_header),
     ) -> str:
-        if not x_api_key:
-            x_api_key = _session_principal(request)
+        x_api_key = _resolve_credential(
+            request, x_api_key, required_scope, verify_api_key, get_key_scopes
+        )
         if auth_disabled():
             return x_api_key or "dev_bypass_key"
 
