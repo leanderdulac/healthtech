@@ -6,14 +6,14 @@ acesso a dados. Contrato: docs/contracts/acs-api-v1.yaml.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.acs import records, store
+from src.acs import consents, records, store
 from src.acs.auth import (
     AcsPrincipal,
     actor_ref_for_subject,
@@ -75,6 +75,77 @@ def _strip_text(value: Any) -> Any:
     return value.strip() if isinstance(value, str) else value
 
 
+def _blank_to_none(value: Any) -> Any:
+    if isinstance(value, str):
+        value = value.strip()
+        return value or None
+    return value
+
+
+def cpf_is_valid(digits: str) -> bool:
+    """CPF com 11 dígitos e os 2 dígitos verificadores corretos (rejeita sequências repetidas)."""
+    if len(digits) != 11 or not digits.isdigit() or digits == digits[0] * 11:
+        return False
+    for size in (9, 10):
+        total = sum(int(d) * w for d, w in zip(digits[:size], range(size + 1, 1, -1)))
+        check = (total * 10) % 11 % 10
+        if check != int(digits[size]):
+            return False
+    return True
+
+
+def _normalize_cpf(value: Any) -> Any:
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("CPF deve ser texto")
+    digits = value.translate(str.maketrans("", "", " .-/"))
+    if not cpf_is_valid(digits):
+        # Mensagem sem ecoar o valor.
+        raise ValueError("CPF inválido (11 dígitos com dígito verificador correto)")
+    return digits
+
+
+def _check_birth_date(value: date | None) -> date | None:
+    if value is None:
+        return None
+    if value > date.today() or value.year < 1900:
+        raise ValueError("Data de nascimento fora do intervalo aceito")
+    return value
+
+
+SexValue = Literal["FEMALE", "MALE", "INTERSEX", "NOT_INFORMED"]
+FunctionalStatusValue = Literal["INDEPENDENT", "PARTIALLY_DEPENDENT", "DEPENDENT_NOT_BEDRIDDEN", "BEDRIDDEN"]
+
+
+class RegistryFields(BaseModel):
+    """Campos cadastrais opcionais (dado pessoal; cifrados no banco; nunca em log). Sem CNS: só CPF."""
+
+    cpf: str | None = Field(default=None, max_length=20)
+    mother_name: str | None = Field(default=None, min_length=2, max_length=120)
+    birth_date: date | None = None
+    sex: SexValue | None = None
+    address: str | None = Field(default=None, max_length=300)
+    record_number: str | None = Field(default=None, max_length=40)
+    functional_status: FunctionalStatusValue | None = None
+
+    @field_validator("cpf", mode="before")
+    @classmethod
+    def _v_cpf(cls, value: Any) -> Any:
+        return _normalize_cpf(value)
+
+    @field_validator("mother_name", "address", "record_number", "sex", "functional_status", "birth_date", mode="before")
+    @classmethod
+    def _v_blank(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
+    @field_validator("birth_date")
+    @classmethod
+    def _v_birth(cls, value: date | None) -> date | None:
+        return _check_birth_date(value)
+
+
 class TerritoryOut(BaseModel):
     municipality_id: str
     ubs_id: str
@@ -87,7 +158,7 @@ class MeOut(BaseModel):
     assignments: list[TerritoryOut]
 
 
-class PatientCreate(Strict):
+class PatientCreate(RegistryFields, Strict):
     display_name: str = Field(..., min_length=2, max_length=120)
     phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
     caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
@@ -111,7 +182,7 @@ class PatientCreate(Strict):
         return _strip_text(value)
 
 
-class PatientPatch(Strict):
+class PatientPatch(RegistryFields, Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
     phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
     caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
@@ -255,7 +326,7 @@ def acs_create_patient(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     principal: AcsPrincipal = Depends(get_acs_principal),
 ):
-    data = body.model_dump()
+    data = body.model_dump(mode="json")
     return _run(principal, idempotency_key, "patient.create", data,
                 lambda conn: (201, store.create_patient(conn, principal, data)))
 
@@ -276,9 +347,62 @@ def acs_update_patient(
     principal: AcsPrincipal = Depends(get_acs_principal),
 ):
     expected = _parse_if_match(if_match)
-    changes = body.model_dump(exclude_unset=True)
+    changes = body.model_dump(exclude_unset=True, mode="json")
     return _run(principal, idempotency_key, "patient.update", {"patient_id": patient_id, "expected": expected, "changes": changes},
                 lambda conn: (200, store.update_patient(conn, principal, patient_id, expected, changes)))
+
+
+# ------------------------------------------------------------------ termo de consentimento (LGPD)
+
+
+class ConsentUpload(Strict):
+    term_version: str = Field(..., min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    image_data_uri: str = Field(..., min_length=32, max_length=4_300_000)
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+    captured_at: datetime | None = None
+
+
+class ConsentRevoke(Strict):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/patients/{patient_id}/consents", status_code=201)
+def acs_upload_consent(
+    patient_id: str,
+    body: ConsentUpload,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    try:
+        result = consents.create_consent(principal, idempotency_key, patient_id, body.term_version, body.image_data_uri,
+                                         body.sha256, body.captured_at)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return _command_response(result)
+
+
+@router.get("/patients/{patient_id}/consents")
+def acs_list_consents(patient_id: str, principal: AcsPrincipal = Depends(get_acs_principal)):
+    try:
+        items = consents.list_consents(principal, patient_id)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return {"items": items}
+
+
+@router.post("/patients/{patient_id}/consents/{consent_id}/revoke")
+def acs_revoke_consent(
+    patient_id: str,
+    consent_id: str,
+    body: ConsentRevoke,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    try:
+        result = consents.revoke_consent(principal, idempotency_key, patient_id, consent_id, _blank_to_none(body.reason))
+    except AcsError as exc:
+        raise _error(exc) from exc
+    return _command_response(result)
 
 
 # ------------------------------------------------------------------ agenda e visitas
@@ -451,6 +575,27 @@ def admin_set_acs_assignments(body: AssignmentsSet, api_key: str = Depends(requi
     except AcsError as exc:
         raise _error(exc) from exc
     return {"actor_ref": actor_ref, "assignments": [t.__dict__ for t in saved]}
+
+
+# ------------------------------------------------------------------ admin: termo de consentimento
+
+
+@admin_router.get("/consents/{consent_id}/signed-url")
+def admin_consent_signed_url(consent_id: str, response: Response, api_key: str = Depends(require_scope("admin"))):
+    try:
+        out = consents.admin_signed_url(consent_id, f"admin:{mask_api_key(api_key)}")
+    except AcsError as exc:
+        raise _error(exc) from exc
+    response.headers["Cache-Control"] = "no-store"
+    return out
+
+
+@admin_router.post("/consents/{consent_id}/revoke")
+def admin_consent_revoke(consent_id: str, body: ConsentRevoke, api_key: str = Depends(require_scope("admin"))):
+    try:
+        return consents.admin_revoke(consent_id, f"admin:{mask_api_key(api_key)}", _blank_to_none(body.reason))
+    except AcsError as exc:
+        raise _error(exc) from exc
 
 
 def include_acs_routes(application) -> bool:

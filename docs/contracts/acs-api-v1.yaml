@@ -234,6 +234,161 @@ paths:
             ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
+  /api/v1/acs/patients/{patient_id}/consents:
+    post:
+      tags:
+      - acs
+      summary: Acs Upload Consent
+      operationId: acs_upload_consent_api_v1_acs_patients__patient_id__consents_post
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentUpload'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
+      security:
+      - acsBearer: []
+    get:
+      tags:
+      - acs
+      summary: Acs List Consents
+      operationId: acs_list_consents_api_v1_acs_patients__patient_id__consents_get
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+      security:
+      - acsBearer: []
+  /api/v1/acs/patients/{patient_id}/consents/{consent_id}/revoke:
+    post:
+      tags:
+      - acs
+      summary: Acs Revoke Consent
+      operationId: acs_revoke_consent_api_v1_acs_patients__patient_id__consents__consent_id__revoke_post
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      - name: consent_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Consent Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentRevoke'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '401':
+          description: Bearer ausente/inválido (ACS_BEARER_REQUIRED, ACS_TOKEN_INVALID)
+        '403':
+          description: Sem papel acs, sem lotação ou fora do território (ACS_ROLE_REQUIRED,
+            ACS_ASSIGNMENT_REQUIRED, ACS_TERRITORY_FORBIDDEN, ACS_INVITE_EXPIRED,
+            ACS_ACCESS_REVOKED)
+        '404':
+          description: Flag desligada, recurso inexistente ou fora do território (não
+            confirma existência)
+        '503':
+          description: Auth/armazenamento indisponível ou não configurado
+        '409':
+          description: ACS_IDEMPOTENCY_KEY_REUSED, ACS_REGISTRY_VERSION_CONFLICT,
+            ACS_VISIT_STATE_CONFLICT, ACS_DEVICE_BOUND_TO_OTHER_PATIENT, ACS_HOSPITALIZATION_ALREADY_OPEN,
+            ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
+      security:
+      - acsBearer: []
   /api/v1/acs/agenda:
     get:
       tags:
@@ -901,6 +1056,68 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - adminApiKey: []
+  /api/v1/admin/acs/consents/{consent_id}/signed-url:
+    get:
+      tags:
+      - admin
+      - acs
+      summary: Admin Consent Signed Url
+      operationId: admin_consent_signed_url_api_v1_admin_acs_consents__consent_id__signed_url_get
+      security:
+      - adminApiKey: []
+      parameters:
+      - name: consent_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Consent Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/acs/consents/{consent_id}/revoke:
+    post:
+      tags:
+      - admin
+      - acs
+      summary: Admin Consent Revoke
+      operationId: admin_consent_revoke_api_v1_admin_acs_consents__consent_id__revoke_post
+      security:
+      - adminApiKey: []
+      parameters:
+      - name: consent_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Consent Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsentRevoke'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AssignmentsSet:
@@ -922,6 +1139,48 @@ components:
       - auth0_sub
       - assignments
       title: AssignmentsSet
+    ConsentRevoke:
+      properties:
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 500
+          - type: 'null'
+          title: Reason
+      additionalProperties: false
+      type: object
+      title: ConsentRevoke
+    ConsentUpload:
+      properties:
+        term_version:
+          type: string
+          maxLength: 32
+          minLength: 1
+          pattern: ^[A-Za-z0-9._-]+$
+          title: Term Version
+        image_data_uri:
+          type: string
+          maxLength: 4300000
+          minLength: 32
+          title: Image Data Uri
+        sha256:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-fA-F]{64}$
+          - type: 'null'
+          title: Sha256
+        captured_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Captured At
+      additionalProperties: false
+      type: object
+      required:
+      - term_version
+      - image_data_uri
+      title: ConsentUpload
     HTTPValidationError:
       properties:
         detail:
@@ -1045,6 +1304,57 @@ components:
       title: MeOut
     PatientCreate:
       properties:
+        cpf:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+          title: Cpf
+        mother_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 2
+          - type: 'null'
+          title: Mother Name
+        birth_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Birth Date
+        sex:
+          anyOf:
+          - type: string
+            enum:
+            - FEMALE
+            - MALE
+            - INTERSEX
+            - NOT_INFORMED
+          - type: 'null'
+          title: Sex
+        address:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          title: Address
+        record_number:
+          anyOf:
+          - type: string
+            maxLength: 40
+          - type: 'null'
+          title: Record Number
+        functional_status:
+          anyOf:
+          - type: string
+            enum:
+            - INDEPENDENT
+            - PARTIALLY_DEPENDENT
+            - DEPENDENT_NOT_BEDRIDDEN
+            - BEDRIDDEN
+          - type: 'null'
+          title: Functional Status
         display_name:
           type: string
           maxLength: 120
@@ -1108,6 +1418,57 @@ components:
       title: PatientCreate
     PatientPatch:
       properties:
+        cpf:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+          title: Cpf
+        mother_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+            minLength: 2
+          - type: 'null'
+          title: Mother Name
+        birth_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Birth Date
+        sex:
+          anyOf:
+          - type: string
+            enum:
+            - FEMALE
+            - MALE
+            - INTERSEX
+            - NOT_INFORMED
+          - type: 'null'
+          title: Sex
+        address:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          title: Address
+        record_number:
+          anyOf:
+          - type: string
+            maxLength: 40
+          - type: 'null'
+          title: Record Number
+        functional_status:
+          anyOf:
+          - type: string
+            enum:
+            - INDEPENDENT
+            - PARTIALLY_DEPENDENT
+            - DEPENDENT_NOT_BEDRIDDEN
+            - BEDRIDDEN
+          - type: 'null'
+          title: Functional Status
         display_name:
           anyOf:
           - type: string
