@@ -291,8 +291,11 @@ def admin_signed_url(consent_id: str, admin_ref: str) -> dict[str, Any]:
         row = conn.execute(text(f"SELECT {_CONSENT_COLUMNS} FROM acs_patient_consents WHERE consent_id = :cid"),
                            {"cid": consent_id}).fetchone()
         if row is None:
+            # Audita e confirma ANTES de levantar o 404 (senão o rollback do bloco apaga o evento).
             store._audit(conn, admin_ref, "consent.read_url", "consent", store.ref_hash("con", consent_id), "not_found")
-            raise AcsError(404, "ACS_CONSENT_NOT_FOUND")
+    if row is None:
+        raise AcsError(404, "ACS_CONSENT_NOT_FOUND")
+    with store._engine().begin() as conn:
         current = dict(row._mapping)
         storage, _bucket = _storage()
         try:

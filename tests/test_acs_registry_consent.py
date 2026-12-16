@@ -205,6 +205,11 @@ def test_consent_upload_list_revoke_and_signed_url(reg_env):
     out = consents.admin_signed_url(c["consent_id"], "admin:teste")
     assert out["url"].startswith("https://") and out["expires_in_seconds"] == 300
     assert _count(engine, "SELECT COUNT(*) FROM acs_audit_events WHERE action = 'consent.read_url' AND actor_ref = 'admin:teste'") == 1
+    with pytest.raises(store.AcsError) as missing:
+        consents.admin_signed_url("CON-000000000000000000000000", "admin:teste")
+    assert missing.value.status == 404
+    # o evento not_found precisa sobreviver ao 404 (achado do E2E sintético em produção, 16/12)
+    assert _count(engine, "SELECT COUNT(*) FROM acs_audit_events WHERE action = 'consent.read_url' AND outcome = 'not_found'") == 1
     # revogação
     r = client.post(f"/api/v1/acs/patients/{pid}/consents/{c['consent_id']}/revoke", json={"reason": "titular pediu"},
                     headers=_h(idem="CON-REV-000001"))
