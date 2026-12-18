@@ -165,3 +165,9 @@ Rodar só depois do ensaio do go-live e com o PR mesclado.
 open redirect, papéis, validação do ID token (nonce/aud/iss/exp/assinatura/kid/alg),
 modo off idêntico ao atual, portão do painel e da frota, fluxo PKCE completo,
 admin × leitura × sem papel, CSRF por Origin, cookie forjado, logout e WebSocket.
+
+## Correções de login (17/12/2026)
+
+- O `/authorize` envia `prompt=select_account` e, por padrão, `connection=google-oauth2`: vai direto ao Google, que pergunta qual conta usar, sem passar pela tela de e-mail/senha e sem reaproveitar em silêncio uma sessão antiga. `DASHBOARD_AUTH0_CONNECTION` troca a conexão; vazia, `none` ou `off` volta à tela padrão do Auth0.
+- A página 403 mostra o e-mail que entrou (escapado com `html.escape`) e o link **Entrar com outra conta** (`GET /api/v1/ops/auth/switch-account`), que apaga a sessão do painel e encerra a sessão no Auth0 (`/v2/logout`), voltando para `/dashboard/login.html?saiu=1`.
+- Callback com `state` ausente, inválido ou expirado reinicia o login uma única vez (cookie `n2u_painel_retry`, 5 min). Se falhar de novo, mostra `sessao_expirada`. Erro devolvido pelo próprio Auth0 não é repetido.

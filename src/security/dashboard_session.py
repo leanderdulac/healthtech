@@ -45,6 +45,12 @@ SESSION_COOKIE_SECURE = "__Host-n2u_painel"
 SESSION_COOKIE_DEV = "n2u_painel"
 TX_COOKIE = "n2u_painel_tx"
 TX_TTL_SECONDS = 600
+# Marca de "já reiniciei o login uma vez" após callback com state inválido/expirado
+# (evita loop de redirecionamento). Curta e restrita a /api/v1/ops/auth.
+RETRY_COOKIE = "n2u_painel_retry"
+RETRY_TTL_SECONDS = 300
+# Conexão do Auth0 usada direto no /authorize (pula a tela de e-mail/senha).
+DEFAULT_CONNECTION = "google-oauth2"
 DEFAULT_SESSION_TTL = 8 * 3600
 DEFAULT_ROLES_CLAIM = "https://higianext2u.com.br/roles"
 LOGIN_PAGE = "/dashboard/login.html"
@@ -107,6 +113,8 @@ class DashboardAuthConfig:
     session_ttl: int
     require_email_verified: bool
     trust_role_claims: bool = False
+    # Nome da conexão enviada em connection=; vazio = deixa o Auth0 mostrar a tela dele.
+    connection: str = DEFAULT_CONNECTION
 
     @property
     def issuer(self) -> str:
@@ -151,6 +159,7 @@ def load_config() -> Tuple[Optional[DashboardAuthConfig], Tuple[str, ...]]:
         # só contam se alguém ligar isto explicitamente.
         trust_role_claims=_env("DASHBOARD_TRUST_ROLE_CLAIMS", "false").lower()
         in {"1", "true", "yes"},
+        connection=login_connection(),
     )
     missing = []
     if not cfg.domain:
@@ -358,10 +367,31 @@ def authorize_url(cfg: DashboardAuthConfig, tx: Mapping[str, Any]) -> str:
         "nonce": tx["nonce"],
         "code_challenge": pkce_challenge(tx["verifier"]),
         "code_challenge_method": "S256",
+        # Sempre pergunta qual conta usar: não reaproveita em silêncio uma sessão
+        # antiga do Auth0/Google (ex.: conta de teste aberta no navegador).
+        "prompt": "select_account",
     }
+    if cfg.connection:
+        # Vai direto ao provedor (Google), sem passar pela tela de e-mail/senha.
+        params["connection"] = cfg.connection
     if cfg.audience:
         params["audience"] = cfg.audience
     return f"https://{cfg.domain}/authorize?{urlencode(params)}"
+
+
+def login_connection() -> str:
+    """Conexão do Auth0 para ir direto ao provedor.
+
+    DASHBOARD_AUTH0_CONNECTION não definida: google-oauth2 (só Google).
+    Definida vazia, none ou off: sem connection (tela padrão do Auth0).
+    """
+    raw = os.getenv("DASHBOARD_AUTH0_CONNECTION")
+    if raw is None:
+        return DEFAULT_CONNECTION
+    value = raw.strip()
+    if value.lower() in {"", "none", "off"}:
+        return ""
+    return value
 
 
 def logout_url(cfg: DashboardAuthConfig) -> str:
