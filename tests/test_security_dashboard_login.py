@@ -327,7 +327,9 @@ def test_callback_rejects_wrong_state_and_bad_token(login_env, monkeypatch):
     client = TestClient(app)
     client.get("/api/v1/ops/auth/login", follow_redirects=False)
     res = client.get("/api/v1/ops/auth/callback?code=abc&state=forjado", follow_redirects=False)
-    assert res.headers["location"].endswith("erro=sessao_expirada")
+    # 1ª falha de state: reinicia o login uma vez (não mostra mais "sessão expirada")
+    assert res.status_code == 303
+    assert res.headers["location"] == "/api/v1/ops/auth/login"
     cb, _q, _s = _login(client, monkeypatch, aud="outro-cliente")
     assert cb.headers["location"].endswith("erro=token")
     res = client.get("/api/v1/ops/auth/callback?error=access_denied", follow_redirects=False)
@@ -363,3 +365,132 @@ def test_websocket_accepts_session_only_with_panel_origin(login_env, monkeypatch
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/telemetry", headers={"Origin": "https://evil.example"}) as ws:
             ws.receive_json()
+
+
+# ------------------------------------------- login só Google / troca de conta
+
+
+def test_authorize_url_asks_account_choice_and_goes_straight_to_google(login_env, monkeypatch):
+    monkeypatch.delenv("DASHBOARD_AUTH0_CONNECTION", raising=False)
+    client = TestClient(app)
+    res = client.get("/api/v1/ops/auth/login", follow_redirects=False)
+    q = parse_qs(urlsplit(res.headers["location"]).query)
+    assert urlsplit(res.headers["location"]).netloc == DOMAIN
+    assert q["prompt"] == ["select_account"]
+    assert q["connection"] == ["google-oauth2"]
+    # PKCE continua igual
+    assert q["code_challenge_method"] == ["S256"]
+
+
+def test_connection_is_configurable_by_env(login_env, monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("DASHBOARD_AUTH0_CONNECTION", "google-workspace")
+    q = parse_qs(urlsplit(client.get("/api/v1/ops/auth/login", follow_redirects=False).headers["location"]).query)
+    assert q["connection"] == ["google-workspace"]
+    assert q["prompt"] == ["select_account"]
+    for off in ("", "none", "off"):
+        monkeypatch.setenv("DASHBOARD_AUTH0_CONNECTION", off)
+        q = parse_qs(urlsplit(client.get("/api/v1/ops/auth/login", follow_redirects=False).headers["location"]).query)
+        assert "connection" not in q
+        assert q["prompt"] == ["select_account"]
+
+
+def test_denied_page_shows_email_that_logged_in_and_switch_link(login_env, monkeypatch):
+    client = TestClient(app)
+    cb, _q, _s = _login(client, monkeypatch, email="Leandro.Mello+Enfermeira@iainstituto.org.br")
+    assert cb.status_code == 403
+    assert "A conta que entrou foi:" in cb.text
+    assert "<strong>leandro.mello+enfermeira@iainstituto.org.br</strong>" in cb.text
+    assert 'href="/api/v1/ops/auth/switch-account"' in cb.text
+    assert "Entrar com outra conta" in cb.text
+
+
+def test_denied_page_escapes_email_against_xss(login_env, monkeypatch):
+    client = TestClient(app)
+    evil = '"><script>alert(1)</script>@example.org'
+    cb, _q, _s = _login(client, monkeypatch, email=evil)
+    assert cb.status_code == 403
+    assert "<script>" not in cb.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in cb.text
+    assert '"><script' not in cb.text
+    # atributo: aspas também escapadas
+    cb2, _q2, _s2 = _login(client, monkeypatch, email="a'b\"c@example.org")
+    assert cb2.status_code == 403
+    assert "a'b\"c@example.org" not in cb2.text
+    assert "&#x27;" in cb2.text or "&#34;" in cb2.text
+
+
+def test_denied_page_without_email(login_env, monkeypatch):
+    client = TestClient(app)
+    cb, _q, _s = _login(client, monkeypatch, email="", email_verified=False)
+    assert cb.status_code == 403
+    assert "não informou e-mail" in cb.text
+    assert "Entrar com outra conta" in cb.text
+
+
+def test_switch_account_clears_session_and_logs_out_of_auth0(login_env, monkeypatch):
+    client = TestClient(app)
+    cb, _q, _s = _login(client, monkeypatch)
+    assert cb.status_code == 303
+    assert client.get("/api/v1/ops/auth/me").json()["authenticated"] is True
+    res = client.get("/api/v1/ops/auth/switch-account", follow_redirects=False)
+    assert res.status_code == 303
+    loc = urlsplit(res.headers["location"])
+    assert loc.netloc == DOMAIN and loc.path == "/v2/logout"
+    q = parse_qs(loc.query)
+    assert q["client_id"] == [CLIENT_ID]
+    assert q["returnTo"] == [f"{BASE}/dashboard/login.html?saiu=1"]
+    cookies = " ".join(res.headers.get_list("set-cookie")).lower()
+    assert ds.SESSION_COOKIE_DEV in cookies
+    assert client.get("/api/v1/ops/auth/me").json()["authenticated"] is False
+    assert res.headers["cache-control"] == "no-store"
+
+
+def test_switch_account_is_404_when_login_off(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_AUTH_MODE", "off")
+    client = TestClient(app)
+    assert client.get("/api/v1/ops/auth/switch-account", follow_redirects=False).status_code == 404
+
+
+def test_expired_state_restarts_login_once_then_shows_error(login_env, monkeypatch):
+    client = TestClient(app)
+    client.get("/api/v1/ops/auth/login", follow_redirects=False)
+    # cookie de transação perdido/expirado
+    client.cookies.delete(ds.TX_COOKIE)
+    first = client.get("/api/v1/ops/auth/callback?code=abc&state=qualquer", follow_redirects=False)
+    assert first.status_code == 303
+    assert first.headers["location"] == "/api/v1/ops/auth/login"
+    assert ds.RETRY_COOKIE in first.headers.get("set-cookie", "")
+    # o reinício cria nova transação e vai ao Auth0 com prompt=select_account
+    again = client.get("/api/v1/ops/auth/login", follow_redirects=False)
+    assert again.status_code == 303
+    assert parse_qs(urlsplit(again.headers["location"]).query)["prompt"] == ["select_account"]
+    # se falhar de novo, para e mostra o erro (sem loop)
+    second = client.get("/api/v1/ops/auth/callback?code=abc&state=forjado", follow_redirects=False)
+    assert second.status_code == 303
+    assert second.headers["location"].endswith("erro=sessao_expirada")
+    # marcador limpo: uma nova tentativa futura volta a ter direito a 1 reinício
+    third = client.get("/api/v1/ops/auth/callback?code=abc&state=forjado", follow_redirects=False)
+    assert third.headers["location"] == "/api/v1/ops/auth/login"
+
+
+def test_expired_state_retry_then_successful_login(login_env, monkeypatch):
+    client = TestClient(app)
+    client.cookies.delete(ds.TX_COOKIE)
+    first = client.get("/api/v1/ops/auth/callback?code=abc&state=antigo", follow_redirects=False)
+    assert first.headers["location"] == "/api/v1/ops/auth/login"
+    cb, _q, _s = _login(client, monkeypatch, email="leandro.mello@iainstituto.org.br")
+    assert cb.status_code == 303 and cb.headers["location"] == ds.DASHBOARD_HOME
+    assert client.get("/api/v1/ops/auth/me").json()["role"] == "admin"
+    # depois do sucesso o marcador foi limpo
+    assert client.cookies.get(ds.RETRY_COOKIE) is None
+
+
+def test_auth0_error_is_not_retried(login_env, monkeypatch):
+    client = TestClient(app)
+    client.get("/api/v1/ops/auth/login", follow_redirects=False)
+    res = client.get(
+        "/api/v1/ops/auth/callback?error=access_denied&state=x", follow_redirects=False
+    )
+    assert res.status_code == 303
+    assert res.headers["location"].endswith("erro=auth0")
