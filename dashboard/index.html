@@ -12,7 +12,7 @@
     <!-- Icones Material -->
     <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons+Round">
     <!-- Folha de Estilos Customizada -->
-    <link rel="stylesheet" href="style.css?v=20261130a">
+    <link rel="stylesheet" href="style.css?v=20261218a">
     <!-- Chart.js para Gráficos Fluidos -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -38,6 +38,9 @@
                 </button>
                 <button type="button" class="nav-btn" data-tab="api-docs" onclick="switchTab('api-docs')">
                     <span class="material-icons-round">menu_book</span> Documentação da API
+                </button>
+                <button type="button" class="nav-btn" data-tab="scorecard" onclick="switchTab('scorecard')">
+                    <span class="material-icons-round">analytics</span> Scorecard
                 </button>
             </nav>
 
@@ -579,6 +582,35 @@
             </div>
         </div>
 
+        <!-- VIEW: SCORECARD PÓS-IMPLANTAÇÃO (agregado, sem PII) -->
+        <div id="view-scorecard" class="tab-content">
+            <div class="scorecard-wrap">
+                <div class="card">
+                    <h2><span class="material-icons-round">analytics</span> Scorecard pós-implantação</h2>
+                    <p class="section-desc">Métricas agregadas por município e UBS. Sem nome, telefone ou identificador de paciente.</p>
+                    <form id="scorecard-form" class="scorecard-form">
+                        <div class="input-control">
+                            <label for="scorecard-municipality">Município</label>
+                            <input type="text" id="scorecard-municipality" class="form-input" required maxlength="128" autocomplete="off" placeholder="municipality_id">
+                        </div>
+                        <div class="input-control">
+                            <label for="scorecard-ubs">UBS (opcional)</label>
+                            <input type="text" id="scorecard-ubs" class="form-input" maxlength="128" autocomplete="off" placeholder="ubs_id">
+                        </div>
+                        <div class="input-control">
+                            <label for="scorecard-days">Janela (dias)</label>
+                            <input type="number" id="scorecard-days" class="form-input" min="1" max="365" value="30">
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="btn-scorecard-load">Atualizar</button>
+                    </form>
+                    <p id="scorecard-status" class="scorecard-status" role="status">Informe o município para consolidar a operação.</p>
+                    <div id="scorecard-empty" class="scorecard-empty" hidden>Nenhum evento neste território e janela. Os totais ficam em zero.</div>
+                    <div id="scorecard-metrics" class="scorecard-grid" hidden></div>
+                    <div id="scorecard-reasons" class="scorecard-reasons" hidden></div>
+                </div>
+            </div>
+        </div>
+
         <!-- VIEW 4: DOCUMENTAÇÃO INTERATIVA E WEARABLES -->
         <div id="view-api-docs" class="tab-content">
             <div class="docs-container">
@@ -821,6 +853,7 @@ curl -X POST "http://localhost:8000/api/v1/wearables/ingest" \
     <script src="fleet_logic.js?v=20261130a"></script>
     <script src="settings_panel.js?v=20261130a"></script>
     <script src="device_details.js?v=20261212a"></script>
-    <script src="app.js?v=20261212a"></script>
+    <script src="app.js?v=20261218a"></script>
+    <script src="scorecard.js?v=20261218a"></script>
 </body>
 </html>

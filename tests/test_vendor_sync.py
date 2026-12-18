@@ -22,6 +22,7 @@ VENDORED_OPS = (
     "central_store.py",
     "central_routes.py",
     "central_commands.py",
+    "scorecard.py",
     "live_devices.py",
     "device_registry.py",
     "device_detail.py",
@@ -81,6 +82,7 @@ assert "/api/v1/patients" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/patients/{patient_id}" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/visits" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/alerts" in openapi_paths, sorted(openapi_paths)
+assert "/api/v1/scorecard" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/care-plans" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/care-transitions" in openapi_paths, sorted(openapi_paths)
 assert "/api/v1/wearables/ingest" in openapi_paths, sorted(openapi_paths)

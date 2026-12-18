@@ -40,9 +40,21 @@ logger = logging.getLogger(__name__)
 WEB_SOURCE = "WEB"
 NOTE_MAX = 1000
 
-ALERT_COMMANDS = ("ACKNOWLEDGE", "ADD_NOTE", "REFER", "RESOLVE", "REOPEN")
+ALERT_COMMANDS = ("ACKNOWLEDGE", "ADD_NOTE", "REFER", "RESOLVE", "REOPEN", "DISMISS", "OVERRIDE")
+ALERT_OVERRIDE_COMMANDS = ("DISMISS", "OVERRIDE", "RESOLVE")
 ALERT_REFER_CODES = ("REFER_RT", "REFER_UBS", "REFER_ACS_VISIT", "REFER_EMERGENCY", "REFER_SPECIALIST")
 ALERT_RESOLVE_CODES = ("RESOLVED_CONTACT", "RESOLVED_VISIT", "RESOLVED_REFERRED", "RESOLVED_FALSE_POSITIVE", "RESOLVED_OTHER")
+OVERRIDE_REASONS = (
+    "SENSOR_FALSE_ALARM",
+    "MOTION_ARTIFACT",
+    "ALREADY_EVALUATED_STABLE",
+    "CONDUCT_ADJUSTED",
+    "READING_ERROR",
+    "OTHER",
+)
+OVERRIDE_NOTE_REQUIRED = frozenset({"OTHER"})
+ACTOR_ROLES = ("NURSE", "PHYSICIAN", "OPERATIONS_RT")
+OVERRIDE_NOTE_MAX = 280
 
 TRANSITION_COMMANDS = ("FOLLOW_UP", "UPDATE_STATUS")
 FOLLOW_UP_CODES = ("CONTACT_PHONE", "CONTACT_HOME_VISIT", "CONTACT_UBS", "NO_CONTACT", "CLINICAL_UPDATE")
@@ -187,6 +199,39 @@ def _require_details(conn) -> None:
         raise OperationalDbUnavailable("migração 014 ausente")
 
 
+def _require_overrides(conn) -> None:
+    if not _table_exists(conn, "ops_alert_overrides"):
+        raise OperationalDbUnavailable("migração 016 ausente")
+
+
+def _override_note(value: Any, *, required: bool) -> Optional[str]:
+    note = _note(value, required=required)
+    if note is not None and len(note) > OVERRIDE_NOTE_MAX:
+        raise CentralValidationError("note inválida")
+    return note
+
+
+def _record_override(conn, *, alert_id: str, rule_id: str, municipality_id: str, ubs_id: str, microarea_id: str,
+                     actor: str, actor_role: str, original_decision: str, original_status: str, human_decision: str,
+                     override_reason: str, event_id: str, correlation_id: str, at) -> None:
+    from sqlalchemy import text
+
+    conn.execute(
+        text(
+            "INSERT INTO ops_alert_overrides (override_id, alert_id, rule_id, municipality_id, ubs_id, microarea_id, "
+            "actor_ref, actor_role, decided_at, original_decision, original_status, human_decision, override_reason, "
+            "event_id, correlation_id, created_at) VALUES (:id, :aid, :rule, :mun, :ubs, :micro, :actor, :role, :at, "
+            ":orig, :ost, :human, :reason, :eid, :corr, :at)"
+        ),
+        {
+            "id": f"ovr_{uuid.uuid4().hex[:20]}", "aid": alert_id, "rule": rule_id, "mun": municipality_id,
+            "ubs": ubs_id, "micro": microarea_id, "actor": actor, "role": actor_role, "at": _iso(at),
+            "orig": original_decision, "ost": original_status, "human": human_decision, "reason": override_reason,
+            "eid": event_id, "corr": correlation_id,
+        },
+    )
+
+
 def _replayed(conn, correlation_id: str, entity_type: str) -> Optional[Dict[str, Any]]:
     from sqlalchemy import text
 
@@ -237,7 +282,12 @@ def _run(fn):
 
 
 def alert_command(alert_id: str, body: Dict[str, Any], *, engine=None) -> Dict[str, Any]:
-    """ACKNOWLEDGE (assumir), ADD_NOTE (nota), REFER (encaminhar), RESOLVE (encerrar) e REOPEN (reabrir)."""
+    """ACKNOWLEDGE (assumir), ADD_NOTE (nota), REFER (encaminhar), RESOLVE (encerrar),
+    DISMISS (descartar), OVERRIDE (sobrescrever a decisão automática) e REOPEN (reabrir).
+
+    DISMISS, OVERRIDE e RESOLVE exigem ``override_reason`` estruturado e ``actor_role``.
+    Sem isso o comando é recusado (422) e nada é gravado.
+    """
     from sqlalchemy import text
 
     aid = _id(alert_id, "alert_id")
@@ -247,18 +297,31 @@ def alert_command(alert_id: str, body: Dict[str, Any], *, engine=None) -> Dict[s
     scopes = _scopes(body.get("territories"))
     expected = _version(body.get("expected_version"))
     reason: Optional[str] = None
+    override_reason: Optional[str] = None
+    actor_role: Optional[str] = None
     if command == "REFER":
         reason = _one(body.get("reason_code"), ALERT_REFER_CODES, "reason_code")
     elif command == "RESOLVE":
         reason = _one(body.get("reason_code"), ALERT_RESOLVE_CODES, "reason_code")
     elif body.get("reason_code") is not None:
         raise CentralValidationError("reason_code não se aplica")
-    note = _note(body.get("note"), required=command == "ADD_NOTE")
+    if command in ALERT_OVERRIDE_COMMANDS:
+        override_reason = _one(body.get("override_reason"), OVERRIDE_REASONS, "override_reason")
+        actor_role = _one(body.get("actor_role"), ACTOR_ROLES, "actor_role")
+        note = _override_note(body.get("note"), required=override_reason in OVERRIDE_NOTE_REQUIRED)
+    else:
+        if body.get("override_reason") is not None:
+            raise CentralValidationError("override_reason não se aplica")
+        if body.get("actor_role") is not None:
+            raise CentralValidationError("actor_role não se aplica")
+        note = _note(body.get("note"), required=command == "ADD_NOTE")
     engine = engine or _engine()
 
     def tx():
         with engine.begin() as conn:
             _require_details(conn)
+            if command in ALERT_OVERRIDE_COMMANDS:
+                _require_overrides(conn)
             previous = _replayed(conn, correlation, "ALERT")
             if previous:
                 if previous["entity_id"] != aid:
@@ -274,6 +337,7 @@ def alert_command(alert_id: str, body: Dict[str, Any], *, engine=None) -> Dict[s
             if expected is not None and expected != current:
                 raise CentralConflict("versão do alerta mudou")
             status, role, closed = row["status"], row["responsible_role"], None
+            original_status = row["status"]
             set_closed = False
             if command == "ACKNOWLEDGE":
                 if status == "CLOSED":
@@ -293,6 +357,14 @@ def alert_command(alert_id: str, body: Dict[str, Any], *, engine=None) -> Dict[s
                 if status == "CLOSED":
                     raise CentralConflict("alerta já encerrado")
                 action, status, closed, set_closed = "ALERT_CLOSED", "CLOSED", utcnow(), True
+            elif command == "DISMISS":
+                if status == "CLOSED":
+                    raise CentralConflict("alerta já encerrado")
+                action, status, closed, set_closed = "ALERT_DISMISSED", "CLOSED", utcnow(), True
+            elif command == "OVERRIDE":
+                if status == "CLOSED":
+                    raise CentralConflict("alerta já encerrado")
+                action, status, closed, set_closed = "ALERT_OVERRIDDEN", "CLOSED", utcnow(), True
             else:  # REOPEN
                 if status != "CLOSED":
                     raise CentralConflict("só alerta encerrado pode ser reaberto")
@@ -312,9 +384,22 @@ def alert_command(alert_id: str, body: Dict[str, Any], *, engine=None) -> Dict[s
             )
             if updated.rowcount != 1:
                 raise CentralConflict("versão do alerta mudou")
+            detail_reason = override_reason if command in ("DISMISS", "OVERRIDE") else reason
             event_id = _primary(conn, entity_type="ALERT", entity_id=aid, action=action, command=command, actor=actor,
-                                correlation_id=correlation, reason_code=reason, note=note, at=now)
-            return {"alert_id": aid, "status": status, "version": current + 1, "event_id": event_id, "replayed": False}
+                                correlation_id=correlation, reason_code=detail_reason, note=note, at=now)
+            if command in ALERT_OVERRIDE_COMMANDS:
+                original = f"{row['source']}:{row['alert_type']}:{original_status}"
+                _record_override(
+                    conn, alert_id=aid, rule_id=row["alert_type"], municipality_id=row["municipality_id"],
+                    ubs_id=row["ubs_id"], microarea_id=row["microarea_id"], actor=actor, actor_role=actor_role or "",
+                    original_decision=original, original_status=original_status, human_decision=command,
+                    override_reason=override_reason or "", event_id=event_id, correlation_id=correlation, at=now,
+                )
+            result = {"alert_id": aid, "status": status, "version": current + 1, "event_id": event_id, "replayed": False}
+            if override_reason:
+                result["override_reason"] = override_reason
+                result["human_decision"] = command
+            return result
 
     return _run(tx)
 

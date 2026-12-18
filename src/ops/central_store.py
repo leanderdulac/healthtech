@@ -38,6 +38,7 @@ RECORD_DETAILS_MIGRATION = "014_ops_record_details.sql"
 # 015: consultas/visitas confirmadas pela Central (colunas novas em wa_care_plan_items, da 008). Aplicada à parte
 # (depende da 008), por scripts/apply_care_appointments_migration.py.
 CARE_APPOINTMENTS_MIGRATION = "015_care_appointments.sql"
+ALERT_OVERRIDES_MIGRATION = "016_ops_alert_overrides.sql"
 APPOINTMENT_COLUMNS = ("event_scheduled_at", "event_location_enc", "event_state", "event_revision", "event_recorded_by")
 ALERT_STATUSES = ("NEW", "IN_REVIEW", "AWAITING_RT", "ESCALATED", "CLOSED")
 RISK_LEVELS = ("LOW", "MODERATE", "HIGH", "CRITICAL")
@@ -164,15 +165,15 @@ def _to_sqlite(stmt: str) -> str:
 
 
 def apply_schema(engine=None, *, confirm: bool = False) -> str:
-    """Cria as tabelas da 010, da 012 (ocorrências da matriz) e da 014 (detalhes das ações da Web).
-    Em Postgres exige ``confirm=True`` (nunca no boot)."""
+    """Cria as tabelas da 010, da 012 (ocorrências da matriz), da 014 (detalhes das ações da Web)
+    e da 016 (trilha de override humano). Em Postgres exige ``confirm=True`` (nunca no boot)."""
     from sqlalchemy import text
 
     engine = engine or _engine()
     dialect = _dialect(engine)
     if dialect != "sqlite" and not confirm:
-        raise OperationalDbUnavailable("Migrações 010/012/014 só com confirmação explícita.")
-    for name in (MIGRATION_NAME, MATRIX_OCCURRENCES_MIGRATION, RECORD_DETAILS_MIGRATION):
+        raise OperationalDbUnavailable("Migrações 010/012/014/016 só com confirmação explícita.")
+    for name in (MIGRATION_NAME, MATRIX_OCCURRENCES_MIGRATION, RECORD_DETAILS_MIGRATION, ALERT_OVERRIDES_MIGRATION):
         sql = migration_sql_path(name).read_text(encoding="utf-8")
         with engine.begin() as conn:
             for stmt in _split_sql(sql):
@@ -235,6 +236,13 @@ def details_schema_ready(engine=None) -> bool:
     engine = engine or _engine()
     with engine.connect() as conn:
         return _table_exists(conn, "ops_record_details")
+
+
+def overrides_schema_ready(engine=None) -> bool:
+    """016 aplicada (trilha append-only de override humano sobre alerta)."""
+    engine = engine or _engine()
+    with engine.connect() as conn:
+        return _table_exists(conn, "ops_alert_overrides")
 
 
 def matrix_schema_ready(engine=None) -> bool:
