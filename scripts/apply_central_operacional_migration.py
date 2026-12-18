@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Aplica as migrações 010 (Central Operacional: alertas, transições, trilha), 012 (ocorrências da matriz), 014
-(detalhes das ações da Web: correlação + nota cifrada) e 016 (trilha de override humano), fora do boot.
+(detalhes das ações da Web: correlação + nota cifrada) e 017 (trilha de override humano), fora do boot.
 
 Aditiva e idempotente (só CREATE TABLE/INDEX IF NOT EXISTS). Recusa rodar sem
 ``CENTRAL_OPS_MIGRATION_CONFIRM=yes``. Faça backup on-demand do Cloud SQL antes.

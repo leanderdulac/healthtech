@@ -13,7 +13,7 @@ POST /api/v1/care-plans, POST /api/v1/care-plans/{id}/commands, POST /api/v1/car
 (consulta/visita: CONFIRM, RESCHEDULE, CANCEL; migração 015) e POST /api/v1/care-transitions/{id}/commands.
 O corpo traz ``actor_ref`` (web:<professional_id>), ``correlation_id`` (auditoria do Identity) e ``territories``
 (território autorizado); o Core confere o território do registro na mesma transação (fora → 404).
-Descartar, sobrescrever ou encerrar alerta exige ``override_reason`` e ``actor_role`` (migração 016).
+Descartar, sobrescrever ou encerrar alerta exige ``override_reason`` e ``actor_role`` (migração 017).
 """
 
 from __future__ import annotations

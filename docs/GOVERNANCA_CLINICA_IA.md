@@ -64,7 +64,7 @@ Toda escrita da Central grava:
 - `ops_record_events` (010) — só códigos, append-only;
 - `ops_record_details` (014) — `correlation_id` do BFF, código do motivo, nota **cifrada**
   (`enc1:`), `actor_ref` (`web:<professional_id>`);
-- `ops_alert_overrides` (016) — quem decidiu, papel, timestamp UTC, alerta/regra,
+- `ops_alert_overrides` (017) — quem decidiu, papel, timestamp UTC, alerta/regra,
   decisão original (`fonte:regra:status`) versus decisão humana (`DISMISS` / `OVERRIDE` /
   `RESOLVE`) e o motivo estruturado.
 
@@ -76,7 +76,7 @@ agregados** por município/UBS e janela (padrão 30 dias): pacientes ativos, tel
 recente, alertas gerados e escalonados, taxa de override, distribuição dos motivos e
 desfechos de acompanhamento. Sem PII. Território sem evento devolve zeros.
 
-Migração 016: aditiva, idempotente, fora do boot.
+Migração 017: aditiva, idempotente, fora do boot.
 
 ```
 CENTRAL_OPS_MIGRATION_CONFIRM=yes DATABASE_URL="$DATABASE_URL" \

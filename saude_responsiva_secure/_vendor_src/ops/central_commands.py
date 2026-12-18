@@ -201,7 +201,7 @@ def _require_details(conn) -> None:
 
 def _require_overrides(conn) -> None:
     if not _table_exists(conn, "ops_alert_overrides"):
-        raise OperationalDbUnavailable("migração 016 ausente")
+        raise OperationalDbUnavailable("migração 017 ausente")
 
 
 def _override_note(value: Any, *, required: bool) -> Optional[str]:

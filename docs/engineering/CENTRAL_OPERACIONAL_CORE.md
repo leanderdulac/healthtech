@@ -50,7 +50,7 @@ Política aprovada pelo Leandro (`central_store.matrix_decision`):
   (paciente, regra, `reading_ref`).
 
 Migração: `CENTRAL_OPS_MIGRATION_CONFIRM=yes python scripts/apply_central_operacional_migration.py`
-(aplica 010, 012, 014 e 016; aditiva, idempotente, fora do boot; backup on-demand antes).
+(aplica 010, 012, 014 e 017; aditiva, idempotente, fora do boot; backup on-demand antes).
 
 Escrita da transição: `central_store.record_transition(hospitalization_id, ...)` (só para episódio com alta em
 `acs_hospitalizations`); internação/alta continuam exclusivas da API do ACS (011).
@@ -65,7 +65,7 @@ autorizado (`territories`) e confere o território do registro **na mesma transa
 
 | Rota | Comandos | Efeito |
 |---|---|---|
-| `POST /api/v1/alerts/{alert_id}/commands` | `ACKNOWLEDGE` (assumir), `ADD_NOTE` (nota obrigatória), `REFER` (`REFER_RT` → `AWAITING_RT`/`OPERATIONS_RT`; `REFER_UBS`, `REFER_ACS_VISIT`, `REFER_EMERGENCY`, `REFER_SPECIALIST`), `RESOLVE` (`RESOLVED_*` → `CLOSED`), `DISMISS` (descartar → `CLOSED`), `OVERRIDE` (sobrescrever a decisão automática → `CLOSED`), `REOPEN` (`CLOSED` → `IN_REVIEW`; recusado se já houver alerta aberto da mesma regra da matriz para o paciente). `DISMISS`/`OVERRIDE`/`RESOLVE` exigem `override_reason` e `actor_role` (016). | `ALERT_ACKNOWLEDGED`, `ALERT_NOTE_ADDED`, `ALERT_REFERRED`, `ALERT_CLOSED`, `ALERT_DISMISSED`, `ALERT_OVERRIDDEN`, `ALERT_REOPENED` |
+| `POST /api/v1/alerts/{alert_id}/commands` | `ACKNOWLEDGE` (assumir), `ADD_NOTE` (nota obrigatória), `REFER` (`REFER_RT` → `AWAITING_RT`/`OPERATIONS_RT`; `REFER_UBS`, `REFER_ACS_VISIT`, `REFER_EMERGENCY`, `REFER_SPECIALIST`), `RESOLVE` (`RESOLVED_*` → `CLOSED`), `DISMISS` (descartar → `CLOSED`), `OVERRIDE` (sobrescrever a decisão automática → `CLOSED`), `REOPEN` (`CLOSED` → `IN_REVIEW`; recusado se já houver alerta aberto da mesma regra da matriz para o paciente). `DISMISS`/`OVERRIDE`/`RESOLVE` exigem `override_reason` e `actor_role` (017). | `ALERT_ACKNOWLEDGED`, `ALERT_NOTE_ADDED`, `ALERT_REFERRED`, `ALERT_CLOSED`, `ALERT_DISMISSED`, `ALERT_OVERRIDDEN`, `ALERT_REOPENED` |
 | `POST /api/v1/care-plans` | criar plano (`wa_care_plans`, 008) para paciente do território: origem, `DRAFT`/`ACTIVE`, itens de acompanhamento (`care_type` + status), medicações (referência oficial + status; sem texto ao paciente), metas (nota cifrada) | `PLAN_RECORDED`, `PLAN_ITEMS_UPDATED`, `PLAN_MEDICATIONS_UPDATED`, `PLAN_ACTIVATED` |
 | `POST /api/v1/care-plans/{care_plan_id}/commands` | editar status, itens, medicações, metas ou nota (exige `expected_version`) | `PLAN_UPDATED` / `PLAN_GOALS_UPDATED` / `PLAN_NOTE_ADDED` + `PLAN_ACTIVATED` / `PLAN_COMPLETED` / `PLAN_RETURNED_TO_DRAFT` |
 | `POST /api/v1/care-transitions/{hospitalization_id}/commands` | `FOLLOW_UP` (evolução com nota obrigatória; `CONTACT_*` grava o 1º contato), `UPDATE_STATUS` (status, contrarreferência, plano do mesmo paciente) | `TRANSITION_FOLLOW_UP_RECORDED`, `FIRST_CONTACT_RECORDED`, `TRANSITION_UPDATED`, `TRANSITION_STATUS_CHANGED`, `COUNTERREFERRAL_AVAILABLE`, `TRANSITION_PLAN_LINKED`, `TRANSITION_COMPLETED` |
@@ -76,6 +76,6 @@ autorizado (`territories`) e confere o território do registro **na mesma transa
 - A leitura (`events`) passa a trazer `reason_code`, `note` (aberta só para quem já leu o item pelo território) e
   `actor_professional_id`. Planos trazem `medications` (só metadados; a instrução ao paciente continua cifrada no Core).
 - Nada de nota ou dado do paciente em log (só o nome da exceção).
-- Governança (016): `DISMISS`, `OVERRIDE` e `RESOLVE` gravam `ops_alert_overrides` (ator, papel, UTC, regra,
+- Governança (017): `DISMISS`, `OVERRIDE` e `RESOLVE` gravam `ops_alert_overrides` (ator, papel, UTC, regra,
   decisão original vs. humana, motivo). Catálogo em `GET /api/v1/alerts/override-reasons`. Scorecard agregado
   em `GET /api/v1/scorecard` (sem PII). Ver `docs/GOVERNANCA_CLINICA_IA.md`.
