@@ -382,8 +382,10 @@ def test_painel_principal_moves_sidebar_into_settings_drawer():
     assert ".settings-panel" in css
     assert "bindSettingsPanel" in app_js
     assert "settings_panel.js?v=20261130a" in html
-    assert "style.css?v=20261130a" in html
-    assert "app.js?v=20261212a" in html
+    assert "style.css?v=20261218a" in html
+    assert "app.js?v=20261218a" in html
+    assert "scorecard.js?v=20261218a" in html
+    assert 'data-tab="scorecard"' in html
     assert "device_details.js?v=20261212a" in html
     assert 'id="device-details-panel"' in html
     assert "Detalhes do relógio" in html

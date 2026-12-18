@@ -5,11 +5,15 @@ GET /api/v1/visits: escopo ``wearables:read`` (chave do BFF), território obriga
 ANTES de LIMIT/OFFSET; sem território → 422 (fail-closed, inclusive para admin). O BFF da Web
 autoriza o profissional no Identity (atribuições + capability) e audita antes de chamar aqui.
 
+GET /api/v1/alerts/override-reasons devolve o catálogo de motivos de override.
+GET /api/v1/scorecard devolve métricas agregadas por município/UBS (sem PII).
+
 Escrita (``central:write``, chave de escrita do BFF da Web): POST /api/v1/alerts/{id}/commands,
 POST /api/v1/care-plans, POST /api/v1/care-plans/{id}/commands, POST /api/v1/care-plans/{id}/items/{item}/appointment
 (consulta/visita: CONFIRM, RESCHEDULE, CANCEL; migração 015) e POST /api/v1/care-transitions/{id}/commands.
 O corpo traz ``actor_ref`` (web:<professional_id>), ``correlation_id`` (auditoria do Identity) e ``territories``
 (território autorizado); o Core confere o território do registro na mesma transação (fora → 404).
+Descartar, sobrescrever ou encerrar alerta exige ``override_reason`` e ``actor_role`` (migração 017).
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from src.ops import central_commands as commands
 from src.ops.central_store import ALERT_STATUSES, CentralConflict, CentralValidationError, list_alerts, list_care_plans, list_transitions
+from src.ops.scorecard import build_scorecard, parse_window_days
 from src.ops.operational_patients import (
     InvalidTerritoryScope,
     OperationalDbUnavailable,
@@ -52,6 +57,43 @@ def _page(fn, territories, limit, offset, label, **kwargs):
     except OperationalDbUnavailable as exc:
         raise HTTPException(status_code=503, detail=f"{label} indisponíveis.") from exc
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/alerts/override-reasons")
+def get_alert_override_reasons(_api_key: str = Depends(require_scope("wearables:read"))):
+    """Catálogo padronizado de motivos para descartar, sobrescrever ou encerrar alerta."""
+    return {
+        "ok": True,
+        "reasons": [
+            {"code": "SENSOR_FALSE_ALARM", "label": "Falso alarme de sensor", "note_required": False},
+            {"code": "MOTION_ARTIFACT", "label": "Artefato de movimento", "note_required": False},
+            {"code": "ALREADY_EVALUATED_STABLE", "label": "Já avaliado / estável", "note_required": False},
+            {"code": "CONDUCT_ADJUSTED", "label": "Conduta ajustada", "note_required": False},
+            {"code": "READING_ERROR", "label": "Erro de leitura", "note_required": False},
+            {"code": "OTHER", "label": "Outro", "note_required": True},
+        ],
+        "actor_roles": list(commands.ACTOR_ROLES),
+        "commands": list(commands.ALERT_OVERRIDE_COMMANDS),
+    }
+
+
+@router.get("/scorecard")
+def get_scorecard(
+    municipality_id: List[str] = Query(default=[]),
+    ubs_id: List[str] = Query(default=[]),
+    microarea_id: List[str] = Query(default=[]),
+    days: int = Query(default=30, ge=1, le=365),
+    _api_key: str = Depends(require_scope("wearables:read")),
+):
+    """Scorecard agregado pós-implantação. Sem PII de paciente. Território obrigatório."""
+    territories = _scopes(municipality_id, ubs_id, microarea_id)
+    try:
+        parse_window_days(days)
+        return build_scorecard(territories, days=days)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OperationalDbUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Scorecard indisponível.") from exc
 
 
 @router.get("/alerts")
@@ -129,7 +171,7 @@ def _body(payload: Any) -> Dict[str, Any]:
 @router.post("/alerts/{alert_id}/commands")
 def post_alert_command(alert_id: str, payload: Dict[str, Any] = Body(...),
                        _api_key: str = Depends(require_scope(CENTRAL_WRITE_SCOPE))):
-    """Assumir, anotar, encaminhar, encerrar ou reabrir um alerta do território autorizado."""
+    """Assumir, anotar, encaminhar, encerrar, descartar, sobrescrever ou reabrir um alerta do território autorizado."""
     return _command(commands.alert_command, alert_id, _body(payload))
 
 

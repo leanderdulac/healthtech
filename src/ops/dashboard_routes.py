@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Security
 
+from src.ops.operational_patients import InvalidTerritoryScope, OperationalDbUnavailable, parse_territory_scopes
+from src.ops.scorecard import build_scorecard, parse_window_days
 from src.security import dashboard_session
 
 try:
@@ -119,3 +121,45 @@ def fleet_summary(
         "include_synthetic": bool(payload.get("include_synthetic")),
         "devices": [_public_device_row(row) for row in (payload.get("devices") or [])],
     }
+
+
+async def scorecard_viewer_gate(
+    request: Request,
+    x_api_key: Optional[str] = Security(api_key_header),
+) -> None:
+    """Scorecard sempre autenticado: sessão do painel com leitura ou chave wearables:read."""
+    if x_api_key:
+        if "wearables:read" in get_key_scopes(x_api_key):
+            return None
+        raise HTTPException(status_code=403, detail="Acesso proibido. O escopo 'wearables:read' é necessário para esta operação.")
+    principal = dashboard_session.principal_from_connection(request)
+    if principal is not None and "wearables:read" in principal.session_scopes:
+        return None
+    raise HTTPException(
+        status_code=401,
+        detail="Entre no painel para ver o scorecard.",
+        headers={"WWW-Authenticate": "ApiKey"},
+    )
+
+
+@router.get("/scorecard", dependencies=[Depends(scorecard_viewer_gate)])
+def ops_scorecard(
+    municipality_id: List[str] = Query(default=[]),
+    ubs_id: List[str] = Query(default=[]),
+    microarea_id: List[str] = Query(default=[]),
+    days: int = Query(default=30, ge=1, le=365),
+) -> Dict[str, Any]:
+    """Scorecard agregado por município/UBS para o painel. Sem PII."""
+    try:
+        territories = parse_territory_scopes(municipality_id=municipality_id, ubs_id=ubs_id, microarea_id=microarea_id)
+    except InvalidTerritoryScope as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not territories:
+        raise HTTPException(status_code=422, detail="território obrigatório")
+    try:
+        parse_window_days(days)
+        return build_scorecard(territories, days=days)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OperationalDbUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Scorecard indisponível.") from exc

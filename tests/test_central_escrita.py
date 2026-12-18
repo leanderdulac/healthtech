@@ -89,7 +89,8 @@ def test_alert_full_cycle_with_audit_trail_and_encrypted_note_slot(db):
     cc.alert_command("ALT-PAT-A", _cmd(command="REFER", correlation_id=corr(), reason_code="REFER_RT"))
     a = _alert()
     assert a["status"] == "AWAITING_RT" and a["responsible_role"] == "OPERATIONS_RT"
-    cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_CONTACT"))
+    cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_CONTACT",
+                                      override_reason="ALREADY_EVALUATED_STABLE", actor_role="NURSE"))
     a = _alert()
     assert a["status"] == "CLOSED" and a["closed_at"]
     cc.alert_command("ALT-PAT-A", _cmd(command="REOPEN", correlation_id=corr(), note="Paciente voltou a apresentar sintoma (sintético)."))
@@ -107,7 +108,8 @@ def test_alert_full_cycle_with_audit_trail_and_encrypted_note_slot(db):
 
 def test_alert_outside_territory_is_not_found_and_untouched(db):
     with pytest.raises(cc.CentralNotFound):
-        cc.alert_command("ALT-PAT-D", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_OTHER"))
+        cc.alert_command("ALT-PAT-D", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_OTHER",
+                                           override_reason="OTHER", actor_role="NURSE", note="Fora do território (sintético)."))
     with pytest.raises(cc.CentralNotFound):  # mesma UBS, outra microárea
         cc.alert_command("ALT-PAT-B", _cmd(command="ACKNOWLEDGE", correlation_id=corr()))
     with pytest.raises(cc.CentralNotFound):
@@ -135,17 +137,21 @@ def test_alert_validation_conflicts_and_idempotency(db):
     with pytest.raises(cs.CentralConflict):
         cc.alert_command("ALT-PAT-A", _cmd(command="REOPEN", correlation_id=corr()))
     c = corr()
-    first = cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=c, reason_code="RESOLVED_VISIT"))
-    again = cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=c, reason_code="RESOLVED_VISIT"))
+    first = cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=c, reason_code="RESOLVED_VISIT",
+                                               override_reason="CONDUCT_ADJUSTED", actor_role="NURSE"))
+    again = cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=c, reason_code="RESOLVED_VISIT",
+                                               override_reason="CONDUCT_ADJUSTED", actor_role="NURSE"))
     assert again["replayed"] and again["event_id"] == first["event_id"] and again["version"] == first["version"]
     with pytest.raises(cs.CentralConflict):
-        cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_VISIT"))
+        cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_VISIT",
+                                           override_reason="CONDUCT_ADJUSTED", actor_role="NURSE"))
     with pytest.raises(cs.CentralConflict):  # correlação reaproveitada em outro alerta
         cc.alert_command("ALT-PAT-B", _cmd(command="ACKNOWLEDGE", correlation_id=c, territories=[T_A2]))
 
 
 def test_reopen_matrix_alert_blocked_when_same_rule_already_open(db):
-    cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_OTHER"))
+    cc.alert_command("ALT-PAT-A", _cmd(command="RESOLVE", correlation_id=corr(), reason_code="RESOLVED_OTHER",
+                                      override_reason="OTHER", actor_role="PHYSICIAN", note="Encerrado após revisão sintética."))
     cs.record_alert({"alert_id": "ALT-PAT-A-2", "patient_id": "PAT-A", **T_A1, "alert_level": 2, "alert_type": "n2u_003",
                      "occurred_at": "2026-12-11T12:00:00+00:00", "source_ref": "r-a-2"}, actor="core:alert_matrix", source="ALERT_MATRIX")
     with pytest.raises(cs.CentralConflict):

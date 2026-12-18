@@ -5,6 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/). O projeto se
 ## [Unreleased]
 
 ### Added
+- **Governança clínica da IA (18/12/2026)** — override humano obrigatório ao descartar, sobrescrever ou encerrar alerta (`override_reason` + `actor_role`, migração 017 `ops_alert_overrides`); scorecard agregado por município/UBS (`GET /api/v1/scorecard`, `GET /api/v1/ops/scorecard`, aba no painel) sem PII; documento `docs/GOVERNANCA_CLINICA_IA.md`.
 - **Frequência respiratória e idade na matriz (10/12/2026)** — campo opcional `respiratory_rate` no ingest (sem migração); regras `fr_001`–`fr_003` com cortes NEWS2; idade (`patient_context.age_years`/`birth_date`) como modificador que só promove (`id_001` febre ≥65 anos; ★→★★ em hipoglicemia e queda ≥65 anos). As 23 regras R2 "isoladas" ficam como estão, com decisão documentada por regra. Detalhes: `docs/next2u/revisao_isolada_fr_idade_2026-12-10.md`
 - **Idempotência no ingest de wearables (secure)** — `client_reading_id` / `Idempotency-Key` / chave natural; resend não duplica; batch com `results[]` por item (`accepted`/`duplicate`/`rejected`). Contrato: `docs/contracts/WEARABLE_INGEST_IDEMPOTENCY.md`
 - **Leituras duráveis** — tabela `wearable_readings` no Postgres operacional (`DATABASE_URL`, Cloud SQL `healthtech-pg`); migração `saude_responsiva_secure/migrations/001_wearable_readings.sql`. Sem URL: memória. URL setada e banco caído: ingest/latest/history 503.
