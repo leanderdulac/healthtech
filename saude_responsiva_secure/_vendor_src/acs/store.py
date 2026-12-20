@@ -341,7 +341,65 @@ def _patient_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
     patient = _row_to_patient(row)
     patient["microarea_id"] = row.get("microarea_id")
     patient["registry_version"] = int(row.get("registry_version") or 1)
+    # Campos cadastrais (migração 016): só no detalhe (a lista não os seleciona), abertos aqui.
+    for f in REGISTRY_TEXT_FIELDS:
+        if f in row:
+            patient[f] = _open(row[f], f"enrollment.{f}")
     return patient
+
+
+# ------------------------------------------------------------------ cadastro ampliado (migração 016)
+
+# Dados pessoais opcionais do cadastro. CNS NÃO entra (decisão do Leandro, 16/12/2026): só CPF.
+REGISTRY_TEXT_FIELDS = ("cpf", "mother_name", "birth_date", "sex", "address", "record_number", "functional_status")
+_REGISTRY_COLUMNS = REGISTRY_TEXT_FIELDS + ("cpf_bidx",)
+_ENROLLMENT_HAS_REGISTRY: dict[str, bool] = {}
+
+
+def _enrollments_have_registry(conn) -> bool:
+    """True quando enrollments já tem as colunas da migração 016 (cache por engine)."""
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_REGISTRY:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001  # pragma: no cover
+            return False
+        _ENROLLMENT_HAS_REGISTRY[key] = all(c in cols for c in _REGISTRY_COLUMNS)
+    return _ENROLLMENT_HAS_REGISTRY[key]
+
+
+def _patient_select(conn) -> str:
+    if _enrollments_have_registry(conn):
+        return _PATIENT_COLUMNS + ", " + ", ".join(REGISTRY_TEXT_FIELDS)
+    return _PATIENT_COLUMNS
+
+
+def cpf_blind_index(cpf: str) -> str:
+    """Índice cego (HMAC) do CPF: acha duplicidade sem guardar nem consultar o CPF em claro."""
+    crypto = _crypto()
+    if crypto is not None:
+        return crypto.blind_index(cpf, context="enrollment.cpf")
+    # Sem chave (só desenvolvimento/testes): hash simples, nunca o CPF cru.
+    return "sha:" + hashlib.sha256(f"enrollment.cpf|{cpf}".encode()).hexdigest()
+
+
+def _ensure_cpf_unique_in_territory(conn, cpf_bidx: str, territory: Territory, exclude_patient_id: str | None = None) -> None:
+    from sqlalchemy import text
+
+    sql = (
+        "SELECT patient_id FROM enrollments WHERE cpf_bidx = :b AND municipality_id = :m "
+        "AND ubs_id = :u AND microarea_id = :a"
+    )
+    params: dict[str, Any] = {"b": cpf_bidx, "m": territory.municipality_id, "u": territory.ubs_id, "a": territory.microarea_id}
+    if exclude_patient_id:
+        sql += " AND patient_id <> :self"
+        params["self"] = exclude_patient_id
+    row = conn.execute(text(sql + " LIMIT 1"), params).fetchone()
+    if row is not None:
+        # O ACS já enxerga esse paciente (mesmo território): devolver o id evita cadastro em dobro.
+        raise AcsError(409, "ACS_PATIENT_CPF_DUPLICATE", {"existing_patient_id": row[0]})
 
 
 def list_patients(principal: AcsPrincipal, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
@@ -368,7 +426,7 @@ def _visible_patient(conn, principal: AcsPrincipal, patient_id: str) -> dict[str
 
     where, params = _territory_where(principal)
     row = conn.execute(
-        text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE patient_id = :pid AND {where}"),
+        text(f"SELECT {_patient_select(conn)} FROM enrollments WHERE patient_id = :pid AND {where}"),
         {**params, "pid": patient_id},
     ).fetchone()
     return dict(row._mapping) if row else None
@@ -397,6 +455,18 @@ def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
         values["diseases"] = _list_param(conn, [_seal(d, "enrollment.diseases") for d in (data["diseases"] or [])])
     if "isolation_social" in data:
         values["isolation_social"] = bool(data["isolation_social"])
+    registry = [f for f in REGISTRY_TEXT_FIELDS if f in data]
+    if registry:
+        if not _enrollments_have_registry(conn):
+            if any(data[f] is not None for f in registry):
+                # Falha fechada: nunca descartar em silêncio o que o ACS digitou.
+                raise AcsError(503, "ACS_REGISTRY_SCHEMA_MISSING")
+        else:
+            for f in registry:
+                raw = data[f]
+                values[f] = _seal(str(raw), f"enrollment.{f}") if raw is not None else None
+            if "cpf" in data:
+                values["cpf_bidx"] = cpf_blind_index(data["cpf"]) if data["cpf"] else None
     return values
 
 
@@ -429,6 +499,8 @@ def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> di
     patient_id = f"PAT-{uuid.uuid4().hex[:20].upper()}"
     now = _ts(conn)
     values = _patient_values(conn, data)
+    if values.get("cpf_bidx"):
+        _ensure_cpf_unique_in_territory(conn, values["cpf_bidx"], territory)
     values.update({
         "patient_id": patient_id,
         "is_demo": bool(data.get("is_demo", False)),
@@ -472,6 +544,19 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
         if not principal.covers(target.municipality_id, target.ubs_id, target.microarea_id):
             raise AcsError(403, "ACS_TERRITORY_FORBIDDEN")
         values.update({"municipality_id": target.municipality_id, "ubs_id": target.ubs_id, "microarea_id": target.microarea_id})
+    moved = any(k in changes for k in ("municipality_id", "ubs_id", "microarea_id"))
+    if values.get("cpf_bidx") or (moved and _enrollments_have_registry(conn) and "cpf" not in changes):
+        bidx = values.get("cpf_bidx")
+        if bidx is None:
+            cur = conn.execute(text("SELECT cpf_bidx FROM enrollments WHERE patient_id = :pid"), {"pid": patient_id}).fetchone()
+            bidx = cur[0] if cur else None
+        if bidx:
+            terr = Territory(
+                values.get("municipality_id", current["municipality_id"]),
+                values.get("ubs_id", current["ubs_id"]),
+                values.get("microarea_id", current["microarea_id"]),
+            )
+            _ensure_cpf_unique_in_territory(conn, bidx, terr, exclude_patient_id=patient_id)
     if not values:
         raise AcsError(400, "ACS_EMPTY_PATCH")
     where, params = _territory_where(principal)
@@ -487,7 +572,7 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
         fresh = _visible_patient(conn, principal, patient_id)
         raise AcsError(409, "ACS_REGISTRY_VERSION_CONFLICT", {"current": _patient_from_row(fresh) if fresh else None})
     _audit(conn, principal.actor_ref, "patient.update", "patient", ref_hash("pat", patient_id), "ok")
-    row = conn.execute(text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE patient_id = :pid"), {"pid": patient_id}).fetchone()
+    row = conn.execute(text(f"SELECT {_patient_select(conn)} FROM enrollments WHERE patient_id = :pid"), {"pid": patient_id}).fetchone()
     return _patient_from_row(dict(row._mapping))
 
 

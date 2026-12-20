@@ -75,6 +75,7 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "auth.py",
         "auth0_mgmt.py",
         "config.py",
+        "consents.py",
         "invite_routes.py",
         "invites.py",
         "records.py",
