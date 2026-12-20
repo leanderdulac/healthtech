@@ -245,15 +245,29 @@ def _clone_cached(value: Any) -> Any:
     return value
 
 
+def _memory_frames_for_devices(device_ids: List[str]) -> List[Dict[str, Any]]:
+    wanted = {str(d) for d in device_ids if d}
+    if not wanted:
+        return []
+    found: List[Dict[str, Any]] = []
+    for hist in _patient_history.values():
+        for frame in hist:
+            if str(frame.get("device_id") or "") in wanted:
+                found.append(frame)
+    return found
+
+
 def get_latest(patient_id: str) -> Optional[Dict[str, Any]]:
     if _use_durable():
         from app.services import durable_readings
 
         return durable_readings.get_latest(patient_id)
-    hist = _patient_history.get(patient_id)
-    if not hist:
-        return None
-    return hist[-1]
+    from src.ops.device_link_reads import linked_device_ids, newest_frame, present_for_patient
+
+    hist = _patient_history.get(patient_id) or []
+    linked = _memory_frames_for_devices(linked_device_ids(patient_id))
+    chosen = newest_frame([*(hist[-1:] if hist else []), *linked])
+    return present_for_patient(chosen, patient_id)
 
 
 def get_history(patient_id: str, limit: int = 20) -> List[Dict[str, Any]]:
@@ -261,8 +275,11 @@ def get_history(patient_id: str, limit: int = 20) -> List[Dict[str, Any]]:
         from app.services import durable_readings
 
         return durable_readings.get_history(patient_id, limit=limit)
+    from src.ops.device_link_reads import linked_device_ids, merge_history
+
     hist = _patient_history.get(patient_id) or []
-    return hist[-limit:]
+    linked = _memory_frames_for_devices(linked_device_ids(patient_id))
+    return merge_history([hist, linked], patient_id=patient_id, limit=limit)
 
 
 def list_devices(

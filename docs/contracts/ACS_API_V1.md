@@ -46,7 +46,7 @@ Erros: 401 `ACS_BEARER_REQUIRED` / `ACS_TOKEN_INVALID`; 403 `ACS_ROLE_REQUIRED` 
 | POST | `/api/v1/acs/visits` | Agendar visita (`ROUTINE`, `FOLLOW_UP`, `DEVICE_INSTALLATION`, `POST_DISCHARGE`) |
 | POST | `/api/v1/acs/visits/{id}/start` | `SCHEDULED → IN_PROGRESS` |
 | POST | `/api/v1/acs/visits/{id}/complete` | `→ COMPLETED` com `outcome` + relatório mínimo |
-| POST | `/api/v1/acs/device-installations` | Vínculo VE30↔paciente com permissão `acs` (sem chave admin) |
+| POST | `/api/v1/acs/device-installations` | Vínculo VE30↔paciente com permissão `acs` (sem chave admin); grava `device_patient_overrides` |
 | GET | `/api/v1/acs/device-installations/{id}` | Confirmação da primeira leitura (`AWAITING_FIRST_READING` / `CONFIRMED`), sem sinais vitais |
 | GET | `/api/v1/acs/hospitalizations?patient_id&limit&offset` | Episódios de internação da(s) microárea(s) |
 | POST | `/api/v1/acs/hospitalizations` | Registrar internação (paciente da lotação; um episódio aberto por paciente) |
@@ -58,6 +58,8 @@ Erros: 401 `ACS_BEARER_REQUIRED` / `ACS_TOKEN_INVALID`; 403 `ACS_ROLE_REQUIRED` 
 | GET/POST | `/api/v1/admin/acs/invites…` | Admin: convites (cadastro por indicação), atrás de `ACS_INVITES_ENABLED`. Ver `docs/ACS_CONVITES.md` |
 
 Instalação: o ACS **não** toma um relógio já vinculado a outro paciente (409 `ACS_DEVICE_BOUND_TO_OTHER_PATIENT`); isso continua exigindo admin. O vínculo usa `device_patient_overrides` (mesmo mecanismo da ingestão).
+
+Cadastro: `medications` continua aceitando `{name, dosage}`. Campos opcionais de lembrete (`times`, `days_of_week`, `as_needed`) e `whatsapp_reminders_opt_in` estão em [ACS_DEVICE_LINK_AND_WHATSAPP_REMINDERS.md](./ACS_DEVICE_LINK_AND_WHATSAPP_REMINDERS.md). O ACS não concilia medicação; o plano nasce `DRAFT` até o comando da enfermagem.
 
 Internação/alta: escopo = microárea do paciente. A alta **não** cria transição nem plano de cuidado e
 **não** aceita score de risco calculado no tablet (avaliação oficial é do backend); o episódio

@@ -601,6 +601,8 @@ from src.ops.visits_routes import router as visits_router
 from src.ops.central_routes import router as central_router
 
 from app.api.device_patient_overrides import router as device_patient_overrides_router
+from app.api.wearable_device_links import router as wearable_device_links_router
+from app.api.patient_whatsapp import router as patient_whatsapp_router
 
 app.include_router(patients_router)
 app.include_router(visits_router)
@@ -608,6 +610,8 @@ app.include_router(central_router)
 app.include_router(dashboard_ops_router)
 app.include_router(device_detail_router)
 app.include_router(device_patient_overrides_router)
+app.include_router(wearable_device_links_router)
+app.include_router(patient_whatsapp_router)
 
 
 @app.get("/api/v1/wearables/devices")

@@ -449,6 +449,12 @@ SELECT {_SELECT_COLUMNS}, {", ".join(_CARE_COLUMNS)}
 FROM enrollments
 WHERE patient_id = :patient_id
 """
+_GET_SQL_WITH_CARE_OPT_IN = f"""
+SELECT {_SELECT_COLUMNS}, {", ".join(_CARE_COLUMNS)}, whatsapp_reminders_opt_in
+FROM enrollments
+WHERE patient_id = :patient_id
+"""
+_ENROLLMENT_HAS_OPT_IN: Dict[str, bool] = {}
 _ENROLLMENT_HAS_CARE: Dict[str, bool] = {}
 
 
@@ -466,6 +472,37 @@ def _enrollments_have_care(conn) -> bool:
     return _ENROLLMENT_HAS_CARE[key]
 
 
+def _enrollments_have_opt_in(conn) -> bool:
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_OPT_IN:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001
+            return False
+        _ENROLLMENT_HAS_OPT_IN[key] = "whatsapp_reminders_opt_in" in cols
+    return _ENROLLMENT_HAS_OPT_IN[key]
+
+
+def _open_opt_in(value: Any) -> Optional[Dict[str, Any]]:
+    if value is None:
+        return None
+    raw = _open_enrollment_scalar(value, "enrollment.whatsapp_reminders_opt_in")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    role = parsed.get("recipient_role")
+    return {
+        "granted": bool(parsed.get("granted")),
+        "recipient_role": role if role in {"PATIENT", "CAREGIVER", "BOTH"} else None,
+        "evidence": parsed.get("evidence"),
+    }
+
+
 def _open_medications(value: Any) -> list[dict[str, str]] | None:
     """Abre o JSON cifrado de medications; NULL (nunca informado) continua None."""
     if value is None:
@@ -477,11 +514,9 @@ def _open_medications(value: Any) -> list[dict[str, str]] | None:
         return None
     if not isinstance(parsed, list):
         return None
-    return [
-        {"name": str(item.get("name") or ""), "dosage": str(item.get("dosage") or "")}
-        for item in parsed
-        if isinstance(item, dict)
-    ]
+    from src.acs.medication_schedule import public_medication
+
+    return [public_medication(item) for item in parsed if isinstance(item, dict)]
 
 
 def purge_patient(patient_id: str) -> int:
@@ -515,18 +550,22 @@ def get_patient(patient_id: str) -> Optional[Dict[str, Any]]:
     try:
         with engine.connect() as conn:
             with_care = _enrollments_have_care(conn)
+            with_opt = with_care and _enrollments_have_opt_in(conn)
+            sql = _GET_SQL_WITH_CARE_OPT_IN if with_opt else (_GET_SQL_WITH_CARE if with_care else _GET_SQL)
             row = conn.execute(
-                text(_GET_SQL_WITH_CARE if with_care else _GET_SQL), {"patient_id": patient_id}
+                text(sql), {"patient_id": patient_id}
             ).fetchone()
         if not row:
             return None
         patient = _row_to_patient(row)
+        mapping = dict(row._mapping)
         if with_care:
-            mapping = dict(row._mapping)
             patient["caregiver_name"] = _open_enrollment_field(
                 mapping.get("caregiver_name"), "enrollment.caregiver_name"
             )
             patient["medications"] = _open_medications(mapping.get("medications"))
+        if with_opt:
+            patient["whatsapp_reminders_opt_in"] = _open_opt_in(mapping.get("whatsapp_reminders_opt_in"))
         patient["risk_assessment"] = _latest_risk_assessment(engine, patient_id)
         return patient
     except OperationalDbUnavailable:

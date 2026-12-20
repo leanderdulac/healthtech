@@ -23,6 +23,7 @@ from typing import (
 )
 
 from src.acs.auth import AcsPrincipal, Territory
+from src.acs.medication_schedule import public_medication, seal_medication
 from src.ops.operational_patients import (
     OperationalDbUnavailable,
     _row_to_patient,
@@ -350,6 +351,8 @@ def _patient_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
         patient["caregiver_name"] = _open(row["caregiver_name"], "enrollment.caregiver_name")
     if "medications" in row:
         patient["medications"] = _open_medications(row["medications"])
+    if "whatsapp_reminders_opt_in" in row:
+        patient["whatsapp_reminders_opt_in"] = _open_opt_in(row["whatsapp_reminders_opt_in"])
     return patient
 
 
@@ -387,6 +390,8 @@ def _patient_list_select(conn) -> str:
     columns = _PATIENT_COLUMNS
     if _enrollments_have_care(conn):
         columns += ", " + ", ".join(CARE_COLUMNS)
+    if _enrollments_have_opt_in(conn):
+        columns += ", whatsapp_reminders_opt_in"
     return columns
 
 
@@ -421,18 +426,64 @@ def _open_medications(value: Any) -> list[dict[str, str]] | None:
         return None
     if not isinstance(parsed, list):
         return None
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for item in parsed:
         if isinstance(item, Mapping):
-            out.append({"name": str(item.get("name") or ""), "dosage": str(item.get("dosage") or "")})
+            out.append(public_medication(item))
     return out
 
 
 def _seal_medications(value: Any) -> str | None:
     if value is None:
         return None
-    items = [{"name": str(m.get("name") or ""), "dosage": str(m.get("dosage") or "")} for m in value]
+    items = [seal_medication(m) for m in value]
     return _seal(json.dumps(items, ensure_ascii=False, separators=(",", ":")), "enrollment.medications")
+
+
+_ENROLLMENT_HAS_OPT_IN: dict[str, bool] = {}
+
+
+def _enrollments_have_opt_in(conn) -> bool:
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_OPT_IN:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001
+            return False
+        _ENROLLMENT_HAS_OPT_IN[key] = "whatsapp_reminders_opt_in" in cols
+    return _ENROLLMENT_HAS_OPT_IN[key]
+
+
+def _open_opt_in(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    raw = _open(value, "enrollment.whatsapp_reminders_opt_in")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, Mapping):
+        return None
+    role = parsed.get("recipient_role")
+    evidence = parsed.get("evidence")
+    return {
+        "granted": bool(parsed.get("granted")),
+        "recipient_role": role if role in {"PATIENT", "CAREGIVER", "BOTH"} else None,
+        "evidence": str(evidence) if evidence else None,
+    }
+
+
+def _seal_opt_in(value: Any) -> str | None:
+    if value is None:
+        return None
+    payload = {
+        "granted": bool(value.get("granted")),
+        "recipient_role": value.get("recipient_role"),
+        "evidence": value.get("evidence"),
+    }
+    return _seal(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), "enrollment.whatsapp_reminders_opt_in")
 
 
 def cpf_blind_index(cpf: str) -> str:
@@ -532,6 +583,12 @@ def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
                 values["caregiver_name"] = _seal(str(raw), "enrollment.caregiver_name") if raw is not None else None
             if "medications" in data:
                 values["medications"] = _seal_medications(data["medications"])
+    if "whatsapp_reminders_opt_in" in data:
+        if not _enrollments_have_opt_in(conn):
+            if data["whatsapp_reminders_opt_in"] is not None:
+                raise AcsError(503, "ACS_WHATSAPP_OPT_IN_SCHEMA_MISSING")
+        else:
+            values["whatsapp_reminders_opt_in"] = _seal_opt_in(data["whatsapp_reminders_opt_in"])
     registry = [f for f in REGISTRY_TEXT_FIELDS if f in data]
     if registry:
         if not _enrollments_have_registry(conn):

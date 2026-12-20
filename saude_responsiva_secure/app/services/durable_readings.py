@@ -790,6 +790,43 @@ def upsert_reading(
         raise DurableStoreUnavailable(str(exc)) from exc
 
 
+def _latest_by_device(device_id: str) -> Optional[Dict[str, Any]]:
+    sql = """
+        SELECT reading_id, patient_id, device_id, device_label, metric_type, client_reading_id, extra, frame
+        FROM wearable_readings
+        WHERE device_id = :device_id OR device_id = :device_id_bidx
+        ORDER BY COALESCE(measured_at, received_at) DESC, received_at DESC, created_at DESC
+        LIMIT 1
+    """
+    plain, blind = _id_pair(device_id, "device_id")
+    engine = _require_engine()
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(sql), {"device_id": plain, "device_id_bidx": blind}
+        ).fetchone()
+    return _row_frame(row) if row else None
+
+
+def _history_by_device(device_id: str, limit: int) -> List[Dict[str, Any]]:
+    sql = """
+        SELECT reading_id, patient_id, device_id, device_label, metric_type, client_reading_id, extra, frame
+        FROM wearable_readings
+        WHERE device_id = :device_id OR device_id = :device_id_bidx
+        ORDER BY COALESCE(measured_at, received_at) DESC, received_at DESC, created_at DESC
+        LIMIT :limit
+    """
+    plain, blind = _id_pair(device_id, "device_id")
+    engine = _require_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(sql),
+            {"device_id": plain, "device_id_bidx": blind, "limit": int(limit)},
+        ).fetchall()
+    frames = [_row_frame(row) for row in rows]
+    frames.reverse()
+    return frames
+
+
 def get_latest(patient_id: str) -> Optional[Dict[str, Any]]:
     sql = """
         SELECT reading_id, patient_id, device_id, device_label, metric_type, client_reading_id, extra, frame
@@ -805,7 +842,12 @@ def get_latest(patient_id: str) -> Optional[Dict[str, Any]]:
             row = conn.execute(
                 text(sql), {"patient_id": plain, "patient_id_bidx": blind}
             ).fetchone()
-        return _row_frame(row) if row else None
+        direct = _row_frame(row) if row else None
+        from src.ops.device_link_reads import linked_device_ids, newest_frame, present_for_patient
+
+        linked = [_latest_by_device(device_id) for device_id in linked_device_ids(patient_id)]
+        chosen = newest_frame([direct, *linked])
+        return present_for_patient(chosen, patient_id)
     except DurableStoreUnavailable:
         raise
     except SQLAlchemyError as exc:
@@ -830,7 +872,12 @@ def get_history(patient_id: str, limit: int = 20) -> List[Dict[str, Any]]:
             ).fetchall()
         frames = [_row_frame(row) for row in rows]
         frames.reverse()
-        return frames
+        from src.ops.device_link_reads import linked_device_ids, merge_history
+
+        chunks = [frames]
+        for device_id in linked_device_ids(patient_id):
+            chunks.append(_history_by_device(device_id, int(limit)))
+        return merge_history(chunks, patient_id=patient_id, limit=int(limit))
     except DurableStoreUnavailable:
         raise
     except SQLAlchemyError as exc:

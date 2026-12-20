@@ -69,10 +69,13 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
         "device_detail.py",
         "device_detail_routes.py",
         "device_patient_overrides.py",
+        "device_link_reads.py",
+        "device_link_ops.py",
     ),
     # API do ACS (PR #46): só monta rotas com ACS_API_ENABLED=true.
     "acs": (
         "risk.py",
+        "medication_schedule.py",
         "auth.py",
         "auth0_mgmt.py",
         "config.py",
