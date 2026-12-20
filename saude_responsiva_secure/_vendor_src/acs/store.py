@@ -345,6 +345,11 @@ def _patient_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
     for f in REGISTRY_TEXT_FIELDS:
         if f in row:
             patient[f] = _open(row[f], f"enrollment.{f}")
+    # Nome do cuidador e medicamentos (migração 018): lista, detalhe e respostas de criar/editar.
+    if "caregiver_name" in row:
+        patient["caregiver_name"] = _open(row["caregiver_name"], "enrollment.caregiver_name")
+    if "medications" in row:
+        patient["medications"] = _open_medications(row["medications"])
     return patient
 
 
@@ -371,9 +376,63 @@ def _enrollments_have_registry(conn) -> bool:
 
 
 def _patient_select(conn) -> str:
+    columns = _patient_list_select(conn)
     if _enrollments_have_registry(conn):
-        return _PATIENT_COLUMNS + ", " + ", ".join(REGISTRY_TEXT_FIELDS)
-    return _PATIENT_COLUMNS
+        columns += ", " + ", ".join(REGISTRY_TEXT_FIELDS)
+    return columns
+
+
+def _patient_list_select(conn) -> str:
+    """Lista: colunas mínimas + cuidador/medicamentos (018). Campos cadastrais da 016 só no detalhe."""
+    columns = _PATIENT_COLUMNS
+    if _enrollments_have_care(conn):
+        columns += ", " + ", ".join(CARE_COLUMNS)
+    return columns
+
+
+# ------------------------------------------------------------------ cuidador e medicamentos (migração 018)
+
+CARE_COLUMNS = ("caregiver_name", "medications")
+_ENROLLMENT_HAS_CARE: dict[str, bool] = {}
+
+
+def _enrollments_have_care(conn) -> bool:
+    """True quando enrollments já tem as colunas da migração 018 (cache por engine)."""
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_CARE:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001  # pragma: no cover
+            return False
+        _ENROLLMENT_HAS_CARE[key] = all(c in cols for c in CARE_COLUMNS)
+    return _ENROLLMENT_HAS_CARE[key]
+
+
+def _open_medications(value: Any) -> list[dict[str, str]] | None:
+    """Abre o JSON cifrado de medications; NULL (nunca informado) continua None."""
+    if value is None:
+        return None
+    raw = _open(value, "enrollment.medications")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, list):
+        return None
+    out: list[dict[str, str]] = []
+    for item in parsed:
+        if isinstance(item, Mapping):
+            out.append({"name": str(item.get("name") or ""), "dosage": str(item.get("dosage") or "")})
+    return out
+
+
+def _seal_medications(value: Any) -> str | None:
+    if value is None:
+        return None
+    items = [{"name": str(m.get("name") or ""), "dosage": str(m.get("dosage") or "")} for m in value]
+    return _seal(json.dumps(items, ensure_ascii=False, separators=(",", ":")), "enrollment.medications")
 
 
 def cpf_blind_index(cpf: str) -> str:
@@ -410,7 +469,7 @@ def list_patients(principal: AcsPrincipal, limit: int, offset: int) -> tuple[lis
         with _engine().connect() as conn:
             total = int(conn.execute(text(f"SELECT COUNT(*) FROM enrollments WHERE {where}"), params).scalar_one())
             rows = _rows(conn.execute(
-                text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE {where} {_PATIENT_ORDER} LIMIT :limit OFFSET :offset"),
+                text(f"SELECT {_patient_list_select(conn)} FROM enrollments WHERE {where} {_PATIENT_ORDER} LIMIT :limit OFFSET :offset"),
                 {**params, "limit": int(limit), "offset": int(offset)},
             ))
     except (AcsError, OperationalDbUnavailable):
@@ -455,6 +514,18 @@ def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
         values["diseases"] = _list_param(conn, [_seal(d, "enrollment.diseases") for d in (data["diseases"] or [])])
     if "isolation_social" in data:
         values["isolation_social"] = bool(data["isolation_social"])
+    care = [f for f in CARE_COLUMNS if f in data]
+    if care:
+        if not _enrollments_have_care(conn):
+            if any(data[f] is not None for f in care):
+                # Falha fechada: nunca descartar em silêncio o que o ACS digitou.
+                raise AcsError(503, "ACS_CARE_SCHEMA_MISSING")
+        else:
+            if "caregiver_name" in data:
+                raw = data["caregiver_name"]
+                values["caregiver_name"] = _seal(str(raw), "enrollment.caregiver_name") if raw is not None else None
+            if "medications" in data:
+                values["medications"] = _seal_medications(data["medications"])
     registry = [f for f in REGISTRY_TEXT_FIELDS if f in data]
     if registry:
         if not _enrollments_have_registry(conn):

@@ -146,6 +146,44 @@ class RegistryFields(BaseModel):
         return _check_birth_date(value)
 
 
+class MedicationItem(Strict):
+    """Medicamento do cadastro do ACS (mesmo formato do formulário do app: nome + posologia)."""
+
+    name: str = Field(default="", max_length=200)
+    dosage: str = Field(default="", max_length=200)
+
+    @field_validator("name", "dosage", mode="before")
+    @classmethod
+    def _v_text(cls, value: Any) -> Any:
+        if value is None:
+            return ""
+        return value.strip() if isinstance(value, str) else value
+
+
+class CaregiverMedicationsFields(BaseModel):
+    """Nome do cuidador/responsável e medicamentos do cadastro (Onda 1, migração 018).
+
+    Opcionais: clientes antigos (ACS 1.1.6) não enviam e continuam funcionando.
+    Dado pessoal/clínico: cifrado no banco; nunca em log.
+    """
+
+    caregiver_name: str | None = Field(default=None, max_length=120)
+    medications: list[MedicationItem] | None = Field(default=None, max_length=30)
+
+    @field_validator("caregiver_name", mode="before")
+    @classmethod
+    def _v_caregiver(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
+    @field_validator("medications")
+    @classmethod
+    def _v_medications(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        # Linhas totalmente em branco (formulário vazio) não viram medicamento.
+        return [m for m in value if m.name or m.dosage]
+
+
 class TerritoryOut(BaseModel):
     municipality_id: str
     ubs_id: str
@@ -158,7 +196,7 @@ class MeOut(BaseModel):
     assignments: list[TerritoryOut]
 
 
-class PatientCreate(RegistryFields, Strict):
+class PatientCreate(RegistryFields, CaregiverMedicationsFields, Strict):
     display_name: str = Field(..., min_length=2, max_length=120)
     phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
     caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
@@ -182,7 +220,7 @@ class PatientCreate(RegistryFields, Strict):
         return _strip_text(value)
 
 
-class PatientPatch(RegistryFields, Strict):
+class PatientPatch(RegistryFields, CaregiverMedicationsFields, Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
     phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
     caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
