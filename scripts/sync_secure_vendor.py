@@ -72,6 +72,7 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
     ),
     # API do ACS (PR #46): só monta rotas com ACS_API_ENABLED=true.
     "acs": (
+        "risk.py",
         "auth.py",
         "auth0_mgmt.py",
         "config.py",

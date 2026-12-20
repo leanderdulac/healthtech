@@ -442,6 +442,47 @@ FROM enrollments
 WHERE patient_id = :patient_id
 """
 
+# Migração 018 (Onda 1): nome do cuidador e medicamentos do cadastro do ACS, cifrados.
+_CARE_COLUMNS = ("caregiver_name", "medications")
+_GET_SQL_WITH_CARE = f"""
+SELECT {_SELECT_COLUMNS}, {", ".join(_CARE_COLUMNS)}
+FROM enrollments
+WHERE patient_id = :patient_id
+"""
+_ENROLLMENT_HAS_CARE: Dict[str, bool] = {}
+
+
+def _enrollments_have_care(conn) -> bool:
+    """True quando enrollments já tem as colunas da migração 018 (cache por engine)."""
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_CARE:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001
+            return False
+        _ENROLLMENT_HAS_CARE[key] = all(c in cols for c in _CARE_COLUMNS)
+    return _ENROLLMENT_HAS_CARE[key]
+
+
+def _open_medications(value: Any) -> list[dict[str, str]] | None:
+    """Abre o JSON cifrado de medications; NULL (nunca informado) continua None."""
+    if value is None:
+        return None
+    raw = _open_enrollment_scalar(value, "enrollment.medications")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, list):
+        return None
+    return [
+        {"name": str(item.get("name") or ""), "dosage": str(item.get("dosage") or "")}
+        for item in parsed
+        if isinstance(item, dict)
+    ]
+
 
 def purge_patient(patient_id: str) -> int:
     """Apaga a linha de enrollments deste paciente. Sem banco, não faz nada."""
@@ -473,10 +514,53 @@ def get_patient(patient_id: str) -> Optional[Dict[str, Any]]:
 
     try:
         with engine.connect() as conn:
-            row = conn.execute(text(_GET_SQL), {"patient_id": patient_id}).fetchone()
-        return _row_to_patient(row) if row else None
+            with_care = _enrollments_have_care(conn)
+            row = conn.execute(
+                text(_GET_SQL_WITH_CARE if with_care else _GET_SQL), {"patient_id": patient_id}
+            ).fetchone()
+        if not row:
+            return None
+        patient = _row_to_patient(row)
+        if with_care:
+            mapping = dict(row._mapping)
+            patient["caregiver_name"] = _open_enrollment_field(
+                mapping.get("caregiver_name"), "enrollment.caregiver_name"
+            )
+            patient["medications"] = _open_medications(mapping.get("medications"))
+        patient["risk_assessment"] = _latest_risk_assessment(engine, patient_id)
+        return patient
     except OperationalDbUnavailable:
         raise
     except Exception as exc:
         logger.warning("Falha ao buscar paciente operacional %s: %s", patient_id, exc)
         raise OperationalDbUnavailable(str(exc)) from exc
+
+
+def _latest_risk_assessment(engine, patient_id: str) -> Optional[Dict[str, Any]]:
+    """Última avaliação oficial de risco (migração 019), decifrada. None se não houver ou sem a tabela."""
+    from sqlalchemy import inspect, text
+
+    try:
+        with engine.connect() as conn:
+            if not inspect(conn).has_table("acs_patient_risk_assessments"):
+                return None
+            row = conn.execute(
+                text(
+                    "SELECT assessment_id, assessment FROM acs_patient_risk_assessments WHERE patient_id = :pid "
+                    "ORDER BY evaluated_at DESC, registry_version DESC LIMIT 1"
+                ),
+                {"pid": patient_id},
+            ).fetchone()
+    except OperationalDbUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("Falha ao ler avaliação de risco: %s", type(exc).__name__)
+        raise OperationalDbUnavailable("risk assessment unavailable") from exc
+    if row is None:
+        return None
+    raw = _open_enrollment_scalar(row[1], f"acs_patient_risk.assessment:{row[0]}")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None

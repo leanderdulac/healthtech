@@ -146,6 +146,77 @@ class RegistryFields(BaseModel):
         return _check_birth_date(value)
 
 
+class MedicationItem(Strict):
+    """Medicamento do cadastro do ACS (mesmo formato do formulário do app: nome + posologia)."""
+
+    name: str = Field(default="", max_length=200)
+    dosage: str = Field(default="", max_length=200)
+
+    @field_validator("name", "dosage", mode="before")
+    @classmethod
+    def _v_text(cls, value: Any) -> Any:
+        if value is None:
+            return ""
+        return value.strip() if isinstance(value, str) else value
+
+
+class RiskInput(Strict):
+    """Fatos estruturados da avaliação de risco (Onda 2). Todos obrigatórios; sem coerção.
+
+    Score, faixa e elegibilidade calculados no tablet NÃO são aceitos (extra="forbid" no paciente).
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    active_disease_count: int = Field(..., ge=0, le=2**53 - 1)
+    cognitive_disorder: bool
+    mental_disorder: bool
+    heart_failure: bool
+    hepatic_failure: bool
+    active_neoplasm: bool
+    neoplasm_under_treatment: bool
+    copd: bool
+    chronic_kidney_disease: bool
+    uncontrolled_diabetes: bool
+    coronary_artery_disease: bool
+    reduced_mobility: bool
+    continuous_medication_count: int = Field(..., ge=0, le=2**53 - 1)
+    hospitalization_last_6_months: bool
+    social_isolation: bool
+    lives_alone: bool
+    no_capable_caregiver: bool
+
+
+class RiskInputField(BaseModel):
+    """risk_input opcional (clientes antigos não enviam). null = não informado, nada é recalculado."""
+
+    risk_input: RiskInput | None = None
+
+
+class CaregiverMedicationsFields(BaseModel):
+    """Nome do cuidador/responsável e medicamentos do cadastro (Onda 1, migração 018).
+
+    Opcionais: clientes antigos (ACS 1.1.6) não enviam e continuam funcionando.
+    Dado pessoal/clínico: cifrado no banco; nunca em log.
+    """
+
+    caregiver_name: str | None = Field(default=None, max_length=120)
+    medications: list[MedicationItem] | None = Field(default=None, max_length=30)
+
+    @field_validator("caregiver_name", mode="before")
+    @classmethod
+    def _v_caregiver(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
+    @field_validator("medications")
+    @classmethod
+    def _v_medications(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        # Linhas totalmente em branco (formulário vazio) não viram medicamento.
+        return [m for m in value if m.name or m.dosage]
+
+
 class TerritoryOut(BaseModel):
     municipality_id: str
     ubs_id: str
@@ -158,7 +229,7 @@ class MeOut(BaseModel):
     assignments: list[TerritoryOut]
 
 
-class PatientCreate(RegistryFields, Strict):
+class PatientCreate(RegistryFields, CaregiverMedicationsFields, RiskInputField, Strict):
     display_name: str = Field(..., min_length=2, max_length=120)
     phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
     caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
@@ -182,7 +253,7 @@ class PatientCreate(RegistryFields, Strict):
         return _strip_text(value)
 
 
-class PatientPatch(RegistryFields, Strict):
+class PatientPatch(RegistryFields, CaregiverMedicationsFields, RiskInputField, Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
     phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
     caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")

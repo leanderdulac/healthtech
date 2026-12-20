@@ -1302,8 +1302,43 @@ components:
       - actor_ref
       - assignments
       title: MeOut
+    MedicationItem:
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          title: Name
+          default: ''
+        dosage:
+          type: string
+          maxLength: 200
+          title: Dosage
+          default: ''
+      additionalProperties: false
+      type: object
+      title: MedicationItem
+      description: 'Medicamento do cadastro do ACS (mesmo formato do formulário do
+        app: nome + posologia).'
     PatientCreate:
       properties:
+        risk_input:
+          anyOf:
+          - $ref: '#/components/schemas/RiskInput'
+          - type: 'null'
+        caregiver_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Caregiver Name
+        medications:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/MedicationItem'
+            type: array
+            maxItems: 30
+          - type: 'null'
+          title: Medications
         cpf:
           anyOf:
           - type: string
@@ -1418,6 +1453,24 @@ components:
       title: PatientCreate
     PatientPatch:
       properties:
+        risk_input:
+          anyOf:
+          - $ref: '#/components/schemas/RiskInput'
+          - type: 'null'
+        caregiver_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Caregiver Name
+        medications:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/MedicationItem'
+            type: array
+            maxItems: 30
+          - type: 'null'
+          title: Medications
         cpf:
           anyOf:
           - type: string
@@ -1693,6 +1746,90 @@ components:
       additionalProperties: false
       type: object
       title: ProfessionalPatch
+    RiskInput:
+      properties:
+        active_disease_count:
+          type: integer
+          maximum: 9007199254740991.0
+          minimum: 0.0
+          title: Active Disease Count
+        cognitive_disorder:
+          type: boolean
+          title: Cognitive Disorder
+        mental_disorder:
+          type: boolean
+          title: Mental Disorder
+        heart_failure:
+          type: boolean
+          title: Heart Failure
+        hepatic_failure:
+          type: boolean
+          title: Hepatic Failure
+        active_neoplasm:
+          type: boolean
+          title: Active Neoplasm
+        neoplasm_under_treatment:
+          type: boolean
+          title: Neoplasm Under Treatment
+        copd:
+          type: boolean
+          title: Copd
+        chronic_kidney_disease:
+          type: boolean
+          title: Chronic Kidney Disease
+        uncontrolled_diabetes:
+          type: boolean
+          title: Uncontrolled Diabetes
+        coronary_artery_disease:
+          type: boolean
+          title: Coronary Artery Disease
+        reduced_mobility:
+          type: boolean
+          title: Reduced Mobility
+        continuous_medication_count:
+          type: integer
+          maximum: 9007199254740991.0
+          minimum: 0.0
+          title: Continuous Medication Count
+        hospitalization_last_6_months:
+          type: boolean
+          title: Hospitalization Last 6 Months
+        social_isolation:
+          type: boolean
+          title: Social Isolation
+        lives_alone:
+          type: boolean
+          title: Lives Alone
+        no_capable_caregiver:
+          type: boolean
+          title: No Capable Caregiver
+      additionalProperties: false
+      type: object
+      required:
+      - active_disease_count
+      - cognitive_disorder
+      - mental_disorder
+      - heart_failure
+      - hepatic_failure
+      - active_neoplasm
+      - neoplasm_under_treatment
+      - copd
+      - chronic_kidney_disease
+      - uncontrolled_diabetes
+      - coronary_artery_disease
+      - reduced_mobility
+      - continuous_medication_count
+      - hospitalization_last_6_months
+      - social_isolation
+      - lives_alone
+      - no_capable_caregiver
+      title: RiskInput
+      description: 'Fatos estruturados da avaliação de risco (Onda 2). Todos obrigatórios;
+        sem coerção.
+
+
+        Score, faixa e elegibilidade calculados no tablet NÃO são aceitos (extra="forbid"
+        no paciente).'
     TerritoryOut:
       properties:
         municipality_id:

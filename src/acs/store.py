@@ -345,6 +345,11 @@ def _patient_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
     for f in REGISTRY_TEXT_FIELDS:
         if f in row:
             patient[f] = _open(row[f], f"enrollment.{f}")
+    # Nome do cuidador e medicamentos (migração 018): lista, detalhe e respostas de criar/editar.
+    if "caregiver_name" in row:
+        patient["caregiver_name"] = _open(row["caregiver_name"], "enrollment.caregiver_name")
+    if "medications" in row:
+        patient["medications"] = _open_medications(row["medications"])
     return patient
 
 
@@ -371,9 +376,63 @@ def _enrollments_have_registry(conn) -> bool:
 
 
 def _patient_select(conn) -> str:
+    columns = _patient_list_select(conn)
     if _enrollments_have_registry(conn):
-        return _PATIENT_COLUMNS + ", " + ", ".join(REGISTRY_TEXT_FIELDS)
-    return _PATIENT_COLUMNS
+        columns += ", " + ", ".join(REGISTRY_TEXT_FIELDS)
+    return columns
+
+
+def _patient_list_select(conn) -> str:
+    """Lista: colunas mínimas + cuidador/medicamentos (018). Campos cadastrais da 016 só no detalhe."""
+    columns = _PATIENT_COLUMNS
+    if _enrollments_have_care(conn):
+        columns += ", " + ", ".join(CARE_COLUMNS)
+    return columns
+
+
+# ------------------------------------------------------------------ cuidador e medicamentos (migração 018)
+
+CARE_COLUMNS = ("caregiver_name", "medications")
+_ENROLLMENT_HAS_CARE: dict[str, bool] = {}
+
+
+def _enrollments_have_care(conn) -> bool:
+    """True quando enrollments já tem as colunas da migração 018 (cache por engine)."""
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _ENROLLMENT_HAS_CARE:
+        try:
+            cols = {c["name"] for c in inspect(conn).get_columns("enrollments")}
+        except Exception:  # noqa: BLE001  # pragma: no cover
+            return False
+        _ENROLLMENT_HAS_CARE[key] = all(c in cols for c in CARE_COLUMNS)
+    return _ENROLLMENT_HAS_CARE[key]
+
+
+def _open_medications(value: Any) -> list[dict[str, str]] | None:
+    """Abre o JSON cifrado de medications; NULL (nunca informado) continua None."""
+    if value is None:
+        return None
+    raw = _open(value, "enrollment.medications")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, list):
+        return None
+    out: list[dict[str, str]] = []
+    for item in parsed:
+        if isinstance(item, Mapping):
+            out.append({"name": str(item.get("name") or ""), "dosage": str(item.get("dosage") or "")})
+    return out
+
+
+def _seal_medications(value: Any) -> str | None:
+    if value is None:
+        return None
+    items = [{"name": str(m.get("name") or ""), "dosage": str(m.get("dosage") or "")} for m in value]
+    return _seal(json.dumps(items, ensure_ascii=False, separators=(",", ":")), "enrollment.medications")
 
 
 def cpf_blind_index(cpf: str) -> str:
@@ -410,7 +469,7 @@ def list_patients(principal: AcsPrincipal, limit: int, offset: int) -> tuple[lis
         with _engine().connect() as conn:
             total = int(conn.execute(text(f"SELECT COUNT(*) FROM enrollments WHERE {where}"), params).scalar_one())
             rows = _rows(conn.execute(
-                text(f"SELECT {_PATIENT_COLUMNS} FROM enrollments WHERE {where} {_PATIENT_ORDER} LIMIT :limit OFFSET :offset"),
+                text(f"SELECT {_patient_list_select(conn)} FROM enrollments WHERE {where} {_PATIENT_ORDER} LIMIT :limit OFFSET :offset"),
                 {**params, "limit": int(limit), "offset": int(offset)},
             ))
     except (AcsError, OperationalDbUnavailable):
@@ -418,7 +477,10 @@ def list_patients(principal: AcsPrincipal, limit: int, offset: int) -> tuple[lis
     except Exception as exc:
         logger.warning("acs_store list_patients_failed type=%s", type(exc).__name__)
         raise AcsError(503, "ACS_STORE_UNAVAILABLE") from exc
-    return [_patient_from_row(r) for r in rows], total
+    items = [_patient_from_row(r) for r in rows]
+    with _engine().connect() as conn:
+        _attach_risk(conn, items)
+    return items, total
 
 
 def _visible_patient(conn, principal: AcsPrincipal, patient_id: str) -> dict[str, Any] | None:
@@ -438,7 +500,10 @@ def get_patient(principal: AcsPrincipal, patient_id: str) -> dict[str, Any]:
     if row is None:
         # 404 para "não existe" e "fora do território": não confirma existência.
         raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
-    return _patient_from_row(row)
+    patient = _patient_from_row(row)
+    with _engine().connect() as conn:
+        _attach_risk(conn, [patient])
+    return patient
 
 
 _PATIENT_TEXT_FIELDS = ("display_name", "phone", "caregiver_phone")
@@ -455,6 +520,18 @@ def _patient_values(conn, data: Mapping[str, Any]) -> dict[str, Any]:
         values["diseases"] = _list_param(conn, [_seal(d, "enrollment.diseases") for d in (data["diseases"] or [])])
     if "isolation_social" in data:
         values["isolation_social"] = bool(data["isolation_social"])
+    care = [f for f in CARE_COLUMNS if f in data]
+    if care:
+        if not _enrollments_have_care(conn):
+            if any(data[f] is not None for f in care):
+                # Falha fechada: nunca descartar em silêncio o que o ACS digitou.
+                raise AcsError(503, "ACS_CARE_SCHEMA_MISSING")
+        else:
+            if "caregiver_name" in data:
+                raw = data["caregiver_name"]
+                values["caregiver_name"] = _seal(str(raw), "enrollment.caregiver_name") if raw is not None else None
+            if "medications" in data:
+                values["medications"] = _seal_medications(data["medications"])
     registry = [f for f in REGISTRY_TEXT_FIELDS if f in data]
     if registry:
         if not _enrollments_have_registry(conn):
@@ -522,7 +599,11 @@ def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> di
     _audit(conn, principal.actor_ref, "patient.create", "patient", ref_hash("pat", patient_id), "ok")
     row = _visible_patient(conn, principal, patient_id)
     assert row is not None
-    return _patient_from_row(row)
+    patient = _patient_from_row(row)
+    if data.get("risk_input") is not None:
+        _record_risk_assessment(conn, principal, patient, data["risk_input"])
+    _attach_risk(conn, [patient])
+    return patient
 
 
 def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_version: int, changes: Mapping[str, Any]) -> dict[str, Any]:
@@ -557,13 +638,15 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
                 values.get("microarea_id", current["microarea_id"]),
             )
             _ensure_cpf_unique_in_territory(conn, bidx, terr, exclude_patient_id=patient_id)
-    if not values:
+    risk_only = changes.get("risk_input") is not None
+    if not values and not risk_only:
         raise AcsError(400, "ACS_EMPTY_PATCH")
     where, params = _territory_where(principal)
     sets = ", ".join(f"{c} = :{c}" for c in values)
+    set_prefix = f"{sets}, " if sets else ""  # PATCH só com risk_input: só avança a versão
     result = conn.execute(
         text(
-            f"UPDATE enrollments SET {sets}, registry_version = :next_version, updated_at = :now "
+            f"UPDATE enrollments SET {set_prefix}registry_version = :next_version, updated_at = :now "
             f"WHERE patient_id = :pid AND registry_version = :expected AND {where}"
         ),
         {**values, **params, "pid": patient_id, "expected": expected_version, "next_version": expected_version + 1, "now": _ts(conn)},
@@ -573,7 +656,104 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
         raise AcsError(409, "ACS_REGISTRY_VERSION_CONFLICT", {"current": _patient_from_row(fresh) if fresh else None})
     _audit(conn, principal.actor_ref, "patient.update", "patient", ref_hash("pat", patient_id), "ok")
     row = conn.execute(text(f"SELECT {_patient_select(conn)} FROM enrollments WHERE patient_id = :pid"), {"pid": patient_id}).fetchone()
-    return _patient_from_row(dict(row._mapping))
+    patient = _patient_from_row(dict(row._mapping))
+    if changes.get("risk_input") is not None:
+        _record_risk_assessment(conn, principal, patient, changes["risk_input"])
+    _attach_risk(conn, [patient])
+    return patient
+
+
+# ------------------------------------------------------------------ risco e elegibilidade (migração 019)
+
+_RISK_TABLE_EXISTS: dict[str, bool] = {}
+
+
+def _risk_table_exists(conn) -> bool:
+    from sqlalchemy import inspect
+
+    key = str(conn.engine.url)
+    if key not in _RISK_TABLE_EXISTS:
+        try:
+            exists = inspect(conn).has_table("acs_patient_risk_assessments")
+        except Exception:  # noqa: BLE001  # pragma: no cover
+            return False
+        _RISK_TABLE_EXISTS[key] = bool(exists)
+    return _RISK_TABLE_EXISTS[key]
+
+
+def _record_risk_assessment(conn, principal: AcsPrincipal, patient: dict[str, Any], risk_input: Any) -> None:
+    """Calcula no servidor e grava a avaliação oficial da versão atual do cadastro (histórico preservado)."""
+    from sqlalchemy import text
+
+    from src.acs.risk import RISK_RULE_VERSION, calculate_hospitalization_risk
+
+    if not _risk_table_exists(conn):
+        # Falha fechada: nunca descartar em silêncio os fatos enviados pelo ACS.
+        raise AcsError(503, "ACS_RISK_SCHEMA_MISSING")
+    facts = validate_risk_input_or_422(risk_input)
+    result = calculate_hospitalization_risk(facts)
+    assessment_id = f"RSK-{uuid.uuid4().hex[:20].upper()}"
+    registry_version = int(patient.get("registry_version") or 1)
+    official = {
+        **result,
+        "risk_rule_version": RISK_RULE_VERSION,
+        "evaluated_at": _now().replace(tzinfo=UTC).isoformat().replace("+00:00", "Z"),
+        "registry_version": registry_version,
+        "assessment_id": assessment_id,
+        "facts_source": "ACS_TABLET",
+    }
+    conn.execute(
+        text(
+            "INSERT INTO acs_patient_risk_assessments (assessment_id, patient_id, registry_version, risk_rule_version, "
+            "risk_input, assessment, facts_source, evaluated_by, evaluated_at, created_at) "
+            "VALUES (:id, :pid, :ver, :rule, :inp, :asm, :src, :by, :at, :at)"
+        ),
+        {
+            "id": assessment_id,
+            "pid": patient["patient_id"],
+            "ver": registry_version,
+            "rule": RISK_RULE_VERSION,
+            "inp": _seal(json.dumps(facts, separators=(",", ":")), f"acs_patient_risk.risk_input:{assessment_id}"),
+            "asm": _seal(json.dumps(official, ensure_ascii=False, separators=(",", ":")), f"acs_patient_risk.assessment:{assessment_id}"),
+            "src": "ACS_TABLET",
+            "by": principal.actor_ref,
+            "at": _ts(conn),
+        },
+    )
+    _audit(conn, principal.actor_ref, "patient.risk_assess", "patient", ref_hash("pat", patient["patient_id"]), "ok")
+
+
+def validate_risk_input_or_422(value: Any) -> dict[str, Any]:
+    from src.acs.risk import RiskInputError, validate_risk_input
+
+    try:
+        return validate_risk_input(value)
+    except RiskInputError as exc:
+        raise AcsError(422, "ACS_RISK_INPUT_INVALID") from exc
+
+
+def _attach_risk(conn, patients: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Acrescenta risk_assessment (última avaliação oficial persistida; null se não houver ou sem a 019)."""
+    from sqlalchemy import bindparam, text
+
+    if not patients:
+        return patients
+    latest: dict[str, Any] = {}
+    if _risk_table_exists(conn):
+        stmt = text(
+            "SELECT assessment_id, patient_id, assessment, evaluated_at FROM acs_patient_risk_assessments "
+            "WHERE patient_id IN :ids ORDER BY evaluated_at ASC, registry_version ASC"
+        ).bindparams(bindparam("ids", expanding=True))
+        for row in conn.execute(stmt, {"ids": [p["patient_id"] for p in patients]}).fetchall():
+            latest[row[1]] = (row[0], row[2])
+    for p in patients:
+        found = latest.get(p["patient_id"])
+        if found is None:
+            p["risk_assessment"] = None
+            continue
+        raw = _open(found[1], f"acs_patient_risk.assessment:{found[0]}")
+        p["risk_assessment"] = json.loads(raw) if isinstance(raw, str) else raw
+    return patients
 
 
 # ------------------------------------------------------------------ agenda e visitas
