@@ -28,6 +28,8 @@ VENDORED_OPS = (
     "device_detail.py",
     "device_detail_routes.py",
     "device_patient_overrides.py",
+    "device_link_reads.py",
+    "device_link_ops.py",
 )
 EXCLUDED_OPS = (
     "live_watch_bridge.py",

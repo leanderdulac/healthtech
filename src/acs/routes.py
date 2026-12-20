@@ -49,6 +49,16 @@ def _run(principal: AcsPrincipal, key: str | None, operation: str, payload: Any,
         raise _error(exc) from exc
 
 
+def _after_whatsapp_commit(principal: AcsPrincipal, patient: dict[str, Any], data: Any) -> None:
+    """Roda depois do commit do cadastro: SQLite/Postgres não aceitam outra escrita na mesma transação."""
+    try:
+        from app.services.whatsapp_enrollment import after_acs_write
+
+        after_acs_write(patient, data if isinstance(data, dict) else {}, principal.actor_ref)
+    except Exception:
+        pass
+
+
 # ------------------------------------------------------------------ modelos
 
 
@@ -147,10 +157,17 @@ class RegistryFields(BaseModel):
 
 
 class MedicationItem(Strict):
-    """Medicamento do cadastro do ACS (mesmo formato do formulário do app: nome + posologia)."""
+    """Medicamento do cadastro do ACS (mesmo formato do formulário do app: nome + posologia).
+
+    Campos de lembrete são opcionais: clientes 1.1.6/1.1.7 que enviam só name/dosage
+    continuam válidos.
+    """
 
     name: str = Field(default="", max_length=200)
     dosage: str = Field(default="", max_length=200)
+    times: list[str] | None = Field(default=None, max_length=6)
+    days_of_week: list[int] | None = Field(default=None, max_length=7)
+    as_needed: bool | None = None
 
     @field_validator("name", "dosage", mode="before")
     @classmethod
@@ -158,6 +175,42 @@ class MedicationItem(Strict):
         if value is None:
             return ""
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("times")
+    @classmethod
+    def _v_times(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        from src.acs.medication_schedule import normalize_hhmm, send_window
+
+        start, end = send_window()
+        out: list[str] = []
+        for item in value:
+            hhmm = normalize_hhmm(item)
+            if not hhmm:
+                raise ValueError("times deve usar HH:MM")
+            if not (start <= hhmm <= end):
+                raise ValueError("times fora da janela de envio")
+            if hhmm not in out:
+                out.append(hhmm)
+        return out
+
+    @field_validator("days_of_week")
+    @classmethod
+    def _v_days(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        from src.acs.medication_schedule import normalize_days
+
+        return normalize_days(value)
+
+
+class WhatsappRemindersOptIn(Strict):
+    """Aceite explícito de lembretes WhatsApp no cadastro. Sem este granted=true nada é enviado."""
+
+    granted: bool
+    recipient_role: Literal["PATIENT", "CAREGIVER", "BOTH"] | None = None
+    evidence: str | None = Field(default=None, max_length=300)
 
 
 class RiskInput(Strict):
@@ -202,6 +255,7 @@ class CaregiverMedicationsFields(BaseModel):
 
     caregiver_name: str | None = Field(default=None, max_length=120)
     medications: list[MedicationItem] | None = Field(default=None, max_length=30)
+    whatsapp_reminders_opt_in: WhatsappRemindersOptIn | None = None
 
     @field_validator("caregiver_name", mode="before")
     @classmethod
@@ -398,8 +452,15 @@ def acs_create_patient(
     principal: AcsPrincipal = Depends(get_acs_principal),
 ):
     data = body.model_dump(mode="json")
-    return _run(principal, idempotency_key, "patient.create", data,
-                lambda conn: (201, store.create_patient(conn, principal, data)))
+    response = _run(principal, idempotency_key, "patient.create", data,
+                    lambda conn: (201, store.create_patient(conn, principal, data)))
+    try:
+        import json as _json
+
+        _after_whatsapp_commit(principal, _json.loads(response.body), data)
+    except Exception:
+        pass
+    return response
 
 
 def _parse_if_match(value: str | None) -> int:
@@ -419,8 +480,15 @@ def acs_update_patient(
 ):
     expected = _parse_if_match(if_match)
     changes = body.model_dump(exclude_unset=True, mode="json")
-    return _run(principal, idempotency_key, "patient.update", {"patient_id": patient_id, "expected": expected, "changes": changes},
-                lambda conn: (200, store.update_patient(conn, principal, patient_id, expected, changes)))
+    response = _run(principal, idempotency_key, "patient.update", {"patient_id": patient_id, "expected": expected, "changes": changes},
+                    lambda conn: (200, store.update_patient(conn, principal, patient_id, expected, changes)))
+    try:
+        import json as _json
+
+        _after_whatsapp_commit(principal, _json.loads(response.body), changes)
+    except Exception:
+        pass
+    return response
 
 
 # ------------------------------------------------------------------ termo de consentimento (LGPD)

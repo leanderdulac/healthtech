@@ -1314,11 +1314,37 @@ components:
           maxLength: 200
           title: Dosage
           default: ''
+        times:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 6
+          - type: 'null'
+          title: Times
+        days_of_week:
+          anyOf:
+          - items:
+              type: integer
+            type: array
+            maxItems: 7
+          - type: 'null'
+          title: Days Of Week
+        as_needed:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: As Needed
       additionalProperties: false
       type: object
       title: MedicationItem
       description: 'Medicamento do cadastro do ACS (mesmo formato do formulário do
-        app: nome + posologia).'
+        app: nome + posologia).
+
+
+        Campos de lembrete são opcionais: clientes 1.1.6/1.1.7 que enviam só name/dosage
+
+        continuam válidos.'
     PatientCreate:
       properties:
         risk_input:
@@ -1339,6 +1365,10 @@ components:
             maxItems: 30
           - type: 'null'
           title: Medications
+        whatsapp_reminders_opt_in:
+          anyOf:
+          - $ref: '#/components/schemas/WhatsappRemindersOptIn'
+          - type: 'null'
         cpf:
           anyOf:
           - type: string
@@ -1471,6 +1501,10 @@ components:
             maxItems: 30
           - type: 'null'
           title: Medications
+        whatsapp_reminders_opt_in:
+          anyOf:
+          - $ref: '#/components/schemas/WhatsappRemindersOptIn'
+          - type: 'null'
         cpf:
           anyOf:
           - type: string
@@ -1955,6 +1989,33 @@ components:
       title: VisitReport
       description: Relatório mínimo. Texto livre limitado; sem campos de sinais vitais
         (vêm do relógio).
+    WhatsappRemindersOptIn:
+      properties:
+        granted:
+          type: boolean
+          title: Granted
+        recipient_role:
+          anyOf:
+          - type: string
+            enum:
+            - PATIENT
+            - CAREGIVER
+            - BOTH
+          - type: 'null'
+          title: Recipient Role
+        evidence:
+          anyOf:
+          - type: string
+            maxLength: 300
+          - type: 'null'
+          title: Evidence
+      additionalProperties: false
+      type: object
+      required:
+      - granted
+      title: WhatsappRemindersOptIn
+      description: Aceite explícito de lembretes WhatsApp no cadastro. Sem este granted=true
+        nada é enviado.
   securitySchemes:
     APIKeyHeader:
       type: apiKey
