@@ -527,9 +527,40 @@ def get_patient(patient_id: str) -> Optional[Dict[str, Any]]:
                 mapping.get("caregiver_name"), "enrollment.caregiver_name"
             )
             patient["medications"] = _open_medications(mapping.get("medications"))
+        patient["risk_assessment"] = _latest_risk_assessment(engine, patient_id)
         return patient
     except OperationalDbUnavailable:
         raise
     except Exception as exc:
         logger.warning("Falha ao buscar paciente operacional %s: %s", patient_id, exc)
         raise OperationalDbUnavailable(str(exc)) from exc
+
+
+def _latest_risk_assessment(engine, patient_id: str) -> Optional[Dict[str, Any]]:
+    """Última avaliação oficial de risco (migração 019), decifrada. None se não houver ou sem a tabela."""
+    from sqlalchemy import inspect, text
+
+    try:
+        with engine.connect() as conn:
+            if not inspect(conn).has_table("acs_patient_risk_assessments"):
+                return None
+            row = conn.execute(
+                text(
+                    "SELECT assessment_id, assessment FROM acs_patient_risk_assessments WHERE patient_id = :pid "
+                    "ORDER BY evaluated_at DESC, registry_version DESC LIMIT 1"
+                ),
+                {"pid": patient_id},
+            ).fetchone()
+    except OperationalDbUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("Falha ao ler avaliação de risco: %s", type(exc).__name__)
+        raise OperationalDbUnavailable("risk assessment unavailable") from exc
+    if row is None:
+        return None
+    raw = _open_enrollment_scalar(row[1], f"acs_patient_risk.assessment:{row[0]}")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
