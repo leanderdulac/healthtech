@@ -465,7 +465,7 @@ def test_prefix_matching_not_accepted():
     assert response.status_code == 401
 
 
-def test_connections_public_is_unauthenticated():
+def test_connections_require_read_key():
     client.post(
         "/api/v1/wearables/ingest",
         headers={"X-API-Key": INGEST_KEY},
@@ -476,7 +476,9 @@ def test_connections_public_is_unauthenticated():
             "ingest_source": "ble_sim",
         },
     )
-    response = client.get("/api/v1/connections/public")
+    assert client.get("/api/v1/connections/public").status_code == 401
+    assert client.get("/api/v1/connections/status").status_code == 401
+    response = client.get("/api/v1/connections/public", headers={"X-API-Key": READ_KEY})
     assert response.status_code == 200
     body = response.json()
     assert body["public"] is True
