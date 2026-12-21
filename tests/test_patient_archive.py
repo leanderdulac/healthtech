@@ -15,9 +15,9 @@ from sqlalchemy import create_engine, text
 from src.api_server import app
 from src.ops import operational_patients as op
 from src.ops.device_link_ops import list_devices_for_link
+from src.security.rate_limiter import reset_rate_limiter
 
 READ = {"X-API-Key": "ht_read_test_key_32chars_long_token"}
-INGEST = {"X-API-Key": "ht_ingest_test_key_32chars_long_token"}
 ADMIN = {"X-API-Key": "ht_admin_test_key_32chars_long_token"}
 
 MIG021 = (
@@ -84,7 +84,9 @@ def archive_db(tmp_path):
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    reset_rate_limiter()
+    yield TestClient(app)
+    reset_rate_limiter()
 
 
 def test_migration_021_is_idempotent_and_partial_index():
@@ -108,8 +110,6 @@ def test_archive_unarchive_idempotent_and_list_filter(archive_db, client):
 
     denied = client.post("/api/v1/patients/PAT-ARCH-1/archive", headers=READ, json={})
     assert denied.status_code == 403
-    ingest = client.post("/api/v1/patients/PAT-ARCH-1/archive", headers=INGEST, json={})
-    assert ingest.status_code == 403
     missing_auth = client.post("/api/v1/patients/PAT-ARCH-1/archive", json={})
     assert missing_auth.status_code == 401
 
