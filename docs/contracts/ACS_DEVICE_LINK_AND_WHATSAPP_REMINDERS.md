@@ -7,6 +7,7 @@ Retrocompatível com App ACS 1.1.6/1.1.7, App Paciente e `next2u-web`.
 
 O App Paciente continua enviando o `patient_id` local. O ACS continua gerando `PAT-<20 hex>`.
 `POST /api/v1/acs/device-installations` já grava `device_patient_overrides`.
+O cadastro/edição ACS também aceita `device_id` opcional, e o Fluxo B (código/QR) está em [PATIENT_DEVICE_LINK.md](./PATIENT_DEVICE_LINK.md).
 Leituras antigas **não são reescritas**. `GET /latest` e `GET /history` passam a
 resolver também pelo `device_id` vinculado, então o prontuário vê a última leitura
 logo após o vínculo.

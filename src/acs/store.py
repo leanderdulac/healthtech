@@ -681,6 +681,7 @@ def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> di
     if data.get("risk_input") is not None:
         _record_risk_assessment(conn, principal, patient, data["risk_input"])
     _attach_risk(conn, [patient])
+    _attach_device_link(patient, principal, data.get("device_id"))
     return patient
 
 
@@ -717,8 +718,14 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
             )
             _ensure_cpf_unique_in_territory(conn, bidx, terr, exclude_patient_id=patient_id)
     risk_only = changes.get("risk_input") is not None
-    if not values and not risk_only:
+    device_requested = _device_id_informed(changes.get("device_id")) if "device_id" in changes else False
+    if not values and not risk_only and not device_requested:
         raise AcsError(400, "ACS_EMPTY_PATCH")
+    if not values and not risk_only and device_requested:
+        patient = _patient_from_row(current)
+        _attach_risk(conn, [patient])
+        _attach_device_link(patient, principal, changes.get("device_id"))
+        return patient
     where, params = _territory_where(principal)
     sets = ", ".join(f"{c} = :{c}" for c in values)
     set_prefix = f"{sets}, " if sets else ""  # PATCH só com risk_input: só avança a versão
@@ -738,7 +745,84 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
     if changes.get("risk_input") is not None:
         _record_risk_assessment(conn, principal, patient, changes["risk_input"])
     _attach_risk(conn, [patient])
+    if "device_id" in changes:
+        _attach_device_link(patient, principal, changes.get("device_id"))
+    else:
+        patient["device_link"] = None
     return patient
+
+
+def _device_id_informed(value: Any) -> bool:
+    if value is None:
+        return False
+    return bool(str(value).strip())
+
+
+def _attach_device_link(patient: dict[str, Any], principal: AcsPrincipal, raw_device_id: Any) -> None:
+    """Vínculo opcional no cadastro/edição. Falha de relógio não desfaz o paciente."""
+    if not _device_id_informed(raw_device_id):
+        patient["device_link"] = None
+        return
+    patient["device_link"] = link_device_for_enrollment(
+        patient_id=str(patient.get("patient_id") or ""),
+        device_id=str(raw_device_id),
+        created_by=f"acs:{principal.actor_ref[:16]}",
+    )
+
+
+def link_device_for_enrollment(*, patient_id: str, device_id: str, created_by: str) -> dict[str, Any]:
+    """Mesmas regras de create_installation: não toma relógio de outro paciente.
+
+    Não-bloqueante: devolve LINKED, CONFLICT ou INVALID.
+    """
+    from src.ops.device_patient_overrides import get_override, normalize_device_id, upsert_override
+
+    key = normalize_device_id(device_id)
+    if not key or len(key) > 128:
+        return {"status": "INVALID", "device_id": key}
+    try:
+        existing = get_override(key)
+        if existing and existing.get("patient_id") not in (None, patient_id):
+            return {"status": "CONFLICT", "device_id": key}
+        upsert_override(
+            device_id=key,
+            patient_id=patient_id,
+            created_by=created_by,
+            motivo="acs_enrollment",
+        )
+        return {"status": "LINKED", "device_id": key}
+    except Exception:
+        logger.warning("acs_store enrollment_device_link_failed")
+        return {"status": "INVALID", "device_id": key}
+
+
+def issue_link_code(
+    principal: AcsPrincipal,
+    patient_id: str,
+    ttl_hours: Any = None,
+    conn=None,
+) -> dict[str, Any]:
+    """Gera código curto para paciente visível, ativo e não arquivado."""
+    from src.ops.patient_link_codes import LinkCodeError, generate_link_code
+
+    if conn is not None:
+        row = _visible_patient(conn, principal, patient_id)
+        if row is None:
+            raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
+        patient = _patient_from_row(row)
+    else:
+        patient = get_patient(principal, patient_id)
+    if patient.get("archived"):
+        raise AcsError(410, "PATIENT_ARCHIVED")
+    try:
+        return generate_link_code(
+            patient_id=patient_id,
+            created_by=principal.actor_ref,
+            ttl_hours=ttl_hours,
+            conn=conn,
+        )
+    except LinkCodeError as exc:
+        raise AcsError(exc.status, exc.code) from exc
 
 
 # ------------------------------------------------------------------ risco e elegibilidade (migração 019)

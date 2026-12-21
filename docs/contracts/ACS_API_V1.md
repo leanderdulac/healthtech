@@ -40,8 +40,9 @@ Erros: 401 `ACS_BEARER_REQUIRED` / `ACS_TOKEN_INVALID`; 403 `ACS_ROLE_REQUIRED` 
 | GET | `/api/v1/acs/me` | Ator (hash) e lotações |
 | GET | `/api/v1/acs/patients?limit&offset` | Pacientes da(s) microárea(s), `total` autorizado |
 | GET | `/api/v1/acs/patients/{id}` | Detalhe; `ETag: "{registry_version}"` |
-| POST | `/api/v1/acs/patients` | Cadastro pelo ACS (só na própria lotação) |
-| PATCH | `/api/v1/acs/patients/{id}` | Atualização; `If-Match`; mudar de microárea só para outra lotação do próprio ACS |
+| POST | `/api/v1/acs/patients` | Cadastro pelo ACS (só na própria lotação); `device_id` opcional vincula o relógio sem bloquear o cadastro |
+| PATCH | `/api/v1/acs/patients/{id}` | Atualização; `If-Match`; mudar de microárea só para outra lotação do próprio ACS; `device_id` opcional |
+| POST | `/api/v1/acs/patients/{id}/link-code` | Gera código curto/QR de vínculo (Fluxo B); ver `PATIENT_DEVICE_LINK.md` |
 | GET | `/api/v1/acs/agenda?from&to&limit&offset` | Visitas da lotação (janela ≤ 62 dias) |
 | POST | `/api/v1/acs/visits` | Agendar visita (`ROUTINE`, `FOLLOW_UP`, `DEVICE_INSTALLATION`, `POST_DISCHARGE`) |
 | POST | `/api/v1/acs/visits/{id}/start` | `SCHEDULED → IN_PROGRESS` |

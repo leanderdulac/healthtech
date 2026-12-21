@@ -21,6 +21,8 @@ from sqlalchemy.exc import SQLAlchemyError
 logger = logging.getLogger(__name__)
 
 _MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
+_MAC_HYPHEN_RE = re.compile(r"^[0-9A-Fa-f]{2}(-[0-9A-Fa-f]{2}){5}$")
+_MAC_COMPACT_RE = re.compile(r"^[0-9A-Fa-f]{12}$")
 _PATIENT_RE = re.compile(r"^[A-Za-z0-9\-_]{3,64}$")
 
 _memory: Dict[str, Dict[str, Any]] = {}
@@ -33,6 +35,11 @@ def normalize_device_id(device_id: Optional[str]) -> str:
     raw = str(device_id or "").strip()
     if _MAC_RE.fullmatch(raw):
         return raw.upper()
+    if _MAC_HYPHEN_RE.fullmatch(raw):
+        return raw.replace("-", ":").upper()
+    if _MAC_COMPACT_RE.fullmatch(raw):
+        hexed = raw.upper()
+        return ":".join(hexed[i : i + 2] for i in range(0, 12, 2))
     return raw
 
 
