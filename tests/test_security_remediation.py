@@ -15,8 +15,18 @@ from fastapi.testclient import TestClient
 
 from src.api_server import app
 from src.security.auth import generate_api_key
+from src.security.rate_limiter import reset_rate_limiter
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_rate_limiter():
+    """O limiter é global no processo: testes anteriores com a mesma chave
+    não podem transformar o 403 de escopo em 429."""
+    reset_rate_limiter()
+    yield
+    reset_rate_limiter()
 
 INGEST_KEY = "ht_ingest_test_key_32chars_long_token"
 READ_KEY = "ht_read_test_key_32chars_long_token"

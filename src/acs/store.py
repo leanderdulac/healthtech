@@ -353,6 +353,12 @@ def _patient_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
         patient["medications"] = _open_medications(row["medications"])
     if "whatsapp_reminders_opt_in" in row:
         patient["whatsapp_reminders_opt_in"] = _open_opt_in(row["whatsapp_reminders_opt_in"])
+    if "archived_at" in row or "archive_reason" in row:
+        archived_at = row.get("archived_at")
+        patient["archived"] = archived_at is not None and archived_at != ""
+        patient["archived_at"] = _iso(archived_at) if archived_at not in (None, "") else None
+        reason = row.get("archive_reason")
+        patient["archive_reason"] = (str(reason).strip() or None) if patient["archived"] and reason else None
     return patient
 
 
@@ -392,6 +398,8 @@ def _patient_list_select(conn) -> str:
         columns += ", " + ", ".join(CARE_COLUMNS)
     if _enrollments_have_opt_in(conn):
         columns += ", whatsapp_reminders_opt_in"
+    if _enrollments_have_archive(conn):
+        columns += ", archived_at, archive_reason"
     return columns
 
 
@@ -495,6 +503,17 @@ def cpf_blind_index(cpf: str) -> str:
     return "sha:" + hashlib.sha256(f"enrollment.cpf|{cpf}".encode()).hexdigest()
 
 
+def _enrollments_have_archive(conn) -> bool:
+    from src.ops.operational_patients import enrollments_have_archive, ensure_archive_schema
+
+    ensure_archive_schema(getattr(conn, "engine", None))
+    return enrollments_have_archive(conn)
+
+
+def _active_enrollment_clause(conn) -> str:
+    return " AND archived_at IS NULL" if _enrollments_have_archive(conn) else ""
+
+
 def _ensure_cpf_unique_in_territory(conn, cpf_bidx: str, territory: Territory, exclude_patient_id: str | None = None) -> None:
     from sqlalchemy import text
 
@@ -502,6 +521,7 @@ def _ensure_cpf_unique_in_territory(conn, cpf_bidx: str, territory: Territory, e
         "SELECT patient_id FROM enrollments WHERE cpf_bidx = :b AND municipality_id = :m "
         "AND ubs_id = :u AND microarea_id = :a"
     )
+    sql += _active_enrollment_clause(conn)
     params: dict[str, Any] = {"b": cpf_bidx, "m": territory.municipality_id, "u": territory.ubs_id, "a": territory.microarea_id}
     if exclude_patient_id:
         sql += " AND patient_id <> :self"
@@ -518,6 +538,7 @@ def list_patients(principal: AcsPrincipal, limit: int, offset: int) -> tuple[lis
     where, params = _territory_where(principal)
     try:
         with _engine().connect() as conn:
+            where = f"({where}){_active_enrollment_clause(conn)}"
             total = int(conn.execute(text(f"SELECT COUNT(*) FROM enrollments WHERE {where}"), params).scalar_one())
             rows = _rows(conn.execute(
                 text(f"SELECT {_patient_list_select(conn)} FROM enrollments WHERE {where} {_PATIENT_ORDER} LIMIT :limit OFFSET :offset"),

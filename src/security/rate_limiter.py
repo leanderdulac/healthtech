@@ -65,9 +65,18 @@ class SlidingWindowRateLimiter:
         remaining = limit - (current_count + 1)
         return False, limit, remaining, 0
 
+    def reset(self) -> None:
+        """Esvazia a janela em memória. Uso exclusivo de testes."""
+        self._requests.clear()
+
 
 # Instância global do Rate Limiter
 _limiter_instance = SlidingWindowRateLimiter(window_seconds=60)
+
+
+def reset_rate_limiter() -> None:
+    """Isola testes que compartilham o processo. Não altera limites de produção."""
+    _limiter_instance.reset()
 
 
 class RateLimitingMiddleware(BaseHTTPMiddleware):

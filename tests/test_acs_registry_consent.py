@@ -16,6 +16,7 @@ from sqlalchemy import text
 
 from src.acs import consents, store
 from src.acs.routes import cpf_is_valid
+from src.ops import operational_patients as op
 from tests.test_acs_api import SUB_B, _count, _h, _sqlite_ddl, acs_env  # noqa: F401  (fixture)
 
 MIG016 = Path(__file__).resolve().parents[1] / "saude_responsiva_secure" / "migrations" / "016_acs_patient_registry_consent.sql"
@@ -148,6 +149,38 @@ def test_duplicate_cpf_in_same_territory_is_409_but_other_territory_ok(reg_env):
     for i in range(2):
         r = client.post("/api/v1/acs/patients", json={**FULL, "display_name": f"Sem CPF {i}"}, headers=_h(idem=f"REG-NOCPF-{i:04d}"))
         assert r.status_code == 201
+
+
+def test_archived_cpf_can_be_reenrolled_from_scratch(reg_env):
+    client, engine, _ = reg_env
+    first = client.post("/api/v1/acs/patients", json={**FULL, "cpf": CPF_A}, headers=_h(idem="REG-ARCH-CPF-1"))
+    assert first.status_code == 201, first.text
+    old_id = first.json()["patient_id"]
+    archived = op.archive_patient(old_id, archived_by="teste", reason="cadastro anterior")
+    assert archived["archived"] is True
+    listed = client.get("/api/v1/acs/patients", headers=_h()).json()["items"]
+    assert all(row["patient_id"] != old_id for row in listed)
+    detail = client.get(f"/api/v1/acs/patients/{old_id}", headers=_h())
+    assert detail.status_code == 200
+    assert detail.json()["archived"] is True
+    again = client.post(
+        "/api/v1/acs/patients",
+        json={**FULL, "display_name": "Cadastro Novo", "cpf": CPF_A},
+        headers=_h(idem="REG-ARCH-CPF-2"),
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["patient_id"] != old_id
+    conflict = None
+    try:
+        op.unarchive_patient(old_id, archived_by="teste")
+    except ValueError as exc:
+        conflict = str(exc)
+    assert conflict == "cpf_conflict"
+    with engine.connect() as conn:
+        active = conn.execute(
+            text("SELECT COUNT(*) FROM enrollments WHERE cpf_bidx IS NOT NULL AND archived_at IS NULL")
+        ).scalar_one()
+    assert int(active) >= 1
 
 
 def test_patch_cpf_duplicate_is_409_and_patch_registry_ok(reg_env):
