@@ -37,6 +37,7 @@ from app.api import (
     wearable_device_links,
     whatsapp_care,
     patient_whatsapp,
+    patient_link_codes,
 )
 from app.config import get_settings
 from app.security.auth import validate_api_keys_on_startup, validate_secret_salt
@@ -179,6 +180,7 @@ def _create_secure_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(wearables.router)
     application.include_router(wearable_device_links.router)
+    application.include_router(patient_link_codes.router)
     application.include_router(patient_whatsapp.router)
     application.include_router(connections.router)
     application.include_router(pilot.router)

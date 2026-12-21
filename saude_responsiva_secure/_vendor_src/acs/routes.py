@@ -293,6 +293,7 @@ class PatientCreate(RegistryFields, CaregiverMedicationsFields, RiskInputField, 
     municipality_id: str = TerritoryId
     ubs_id: str = TerritoryId
     microarea_id: str = TerritoryId
+    device_id: str | None = None
 
     # Cadastro mínimo: só o nome e o território (validado contra a lotação do ACS)
     # são obrigatórios. Demais campos cadastrais são opcionais (ausente/null/"").
@@ -306,6 +307,11 @@ class PatientCreate(RegistryFields, CaregiverMedicationsFields, RiskInputField, 
     def _strip_name(cls, value: Any) -> Any:
         return _strip_text(value)
 
+    @field_validator("device_id", mode="before")
+    @classmethod
+    def _v_device(cls, value: Any) -> Any:
+        return _blank_to_none(value)
+
 
 class PatientPatch(RegistryFields, CaregiverMedicationsFields, RiskInputField, Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
@@ -317,6 +323,7 @@ class PatientPatch(RegistryFields, CaregiverMedicationsFields, RiskInputField, S
     municipality_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
     ubs_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
     microarea_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    device_id: str | None = None
 
     # PATCH: telefone vazio limpa o campo (None); nome continua exigindo 2+ caracteres.
     @field_validator("phone", "caregiver_phone", mode="before")
@@ -328,6 +335,11 @@ class PatientPatch(RegistryFields, CaregiverMedicationsFields, RiskInputField, S
     @classmethod
     def _strip_name(cls, value: Any) -> Any:
         return _strip_text(value)
+
+    @field_validator("device_id", mode="before")
+    @classmethod
+    def _v_device(cls, value: Any) -> Any:
+        return _blank_to_none(value)
 
 
 class VisitCreate(Strict):
@@ -355,6 +367,10 @@ class InstallationCreate(Strict):
     patient_id: str = Field(..., min_length=3, max_length=64)
     device_id: str = Field(..., min_length=1, max_length=128)
     visit_id: str | None = Field(default=None, min_length=3, max_length=64)
+
+
+class LinkCodeCreate(Strict):
+    ttl_hours: int | None = None
 
 
 class HospitalizationStart(Strict):
@@ -489,6 +505,23 @@ def acs_update_patient(
     except Exception:
         pass
     return response
+
+
+@router.post("/patients/{patient_id}/link-code", status_code=201)
+def acs_create_link_code(
+    patient_id: str,
+    body: LinkCodeCreate | None = None,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    principal: AcsPrincipal = Depends(get_acs_principal),
+):
+    payload = {"patient_id": patient_id, "ttl_hours": None if body is None else body.ttl_hours}
+    return _run(
+        principal,
+        idempotency_key,
+        "patient.link_code",
+        payload,
+        lambda conn: (201, store.issue_link_code(principal, patient_id, payload["ttl_hours"], conn)),
+    )
 
 
 # ------------------------------------------------------------------ termo de consentimento (LGPD)
