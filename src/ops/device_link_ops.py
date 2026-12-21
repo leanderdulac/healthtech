@@ -38,13 +38,16 @@ def enrollment_exists(patient_id: str) -> bool:
     from sqlalchemy import inspect, text
 
     try:
+        from src.ops.operational_patients import enrollments_have_archive, ensure_archive_schema
+
+        ensure_archive_schema(engine)
         with engine.connect() as conn:
             if not inspect(conn).has_table("enrollments"):
                 return False
-            row = conn.execute(
-                text("SELECT 1 FROM enrollments WHERE patient_id = :pid LIMIT 1"),
-                {"pid": pid},
-            ).fetchone()
+            sql = "SELECT 1 FROM enrollments WHERE patient_id = :pid"
+            if enrollments_have_archive(conn):
+                sql += " AND archived_at IS NULL"
+            row = conn.execute(text(sql + " LIMIT 1"), {"pid": pid}).fetchone()
         return row is not None
     except Exception as exc:
         logger.warning("Vínculo: cadastro operacional indisponível (%s)", type(exc).__name__)
@@ -63,10 +66,16 @@ def enrollment_ids() -> Optional[set]:
     from sqlalchemy import inspect, text
 
     try:
+        from src.ops.operational_patients import enrollments_have_archive, ensure_archive_schema
+
+        ensure_archive_schema(engine)
         with engine.connect() as conn:
             if not inspect(conn).has_table("enrollments"):
                 return None
-            rows = conn.execute(text("SELECT patient_id FROM enrollments")).fetchall()
+            sql = "SELECT patient_id FROM enrollments"
+            if enrollments_have_archive(conn):
+                sql += " WHERE archived_at IS NULL"
+            rows = conn.execute(text(sql)).fetchall()
         return {str(r[0]) for r in rows if r and r[0]}
     except Exception as exc:
         logger.warning("Vínculo: falha ao ler enrollments (%s)", type(exc).__name__)
@@ -142,6 +151,7 @@ def list_devices_for_link(*, status: str = "needs_action", limit: int = 200) -> 
             items.append(public)
         elif wanted == link_status:
             items.append(public)
+    items.sort(key=lambda r: str(r.get("device_id") or ""))
     items.sort(key=lambda r: str(r.get("last_reading_at") or ""), reverse=True)
     cap = max(1, min(int(limit or 200), 500))
     return {"ok": True, "status": wanted, "total": len(items), "devices": items[:cap]}
