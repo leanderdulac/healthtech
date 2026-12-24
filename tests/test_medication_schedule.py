@@ -22,6 +22,26 @@ def test_common_portuguese_posology():
     assert suggest_times_from_dosage(None) == []
 
 
+def test_brazilian_nursing_posology_forms():
+    assert suggest_times_from_dosage("1cp ao dia") == ["08:00"]
+    assert suggest_times_from_dosage("1pc ao dia") == ["08:00"]
+    assert suggest_times_from_dosage("1 comp ao dia") == ["08:00"]
+    assert suggest_times_from_dosage("1 comprimido ao dia") == ["08:00"]
+    assert suggest_times_from_dosage("2cp ao dia") == ["08:00", "20:00"]
+    assert suggest_times_from_dosage("1cp de 12h em 12h") == ["08:00", "20:00"]
+    assert suggest_times_from_dosage("12/12h") == ["08:00", "20:00"]
+    assert suggest_times_from_dosage("de 12 em 12 horas") == ["08:00", "20:00"]
+    assert suggest_times_from_dosage("8/8h") == ["08:00", "16:00"]
+    assert suggest_times_from_dosage("de 8 em 8h") == ["08:00", "16:00"]
+    assert suggest_times_from_dosage("6/6h") == ["08:00", "14:00", "20:00"]
+    assert suggest_times_from_dosage("1cp manhã e noite") == ["08:00", "20:00"]
+    assert suggest_times_from_dosage("1cp à noite") == ["20:00"]
+    assert suggest_times_from_dosage("1cp em jejum") == ["08:00"]
+    assert suggest_times_from_dosage("1 vez ao dia") == ["08:00"]
+    assert suggest_times_from_dosage("uma vez ao dia") == ["08:00"]
+    assert suggest_times_from_dosage("diário") == ["08:00"]
+
+
 def test_explicit_times_win_over_inference():
     item = {"name": "Losartana", "dosage": "12/12h", "times": ["09:00"]}
     assert reminder_times_for(item) == ["09:00"]

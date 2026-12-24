@@ -171,6 +171,7 @@ paths:
           description: Auth/armazenamento indisponível ou não configurado
       security:
       - acsBearer: []
+      - adminApiKey: []
     patch:
       tags:
       - acs
@@ -234,6 +235,7 @@ paths:
             ACS_HOSPITALIZATION_STATE_CONFLICT, ACS_PROFESSIONAL_DUPLICATE, ACS_PROFESSIONAL_VERSION_CONFLICT
       security:
       - acsBearer: []
+      - adminApiKey: []
   /api/v1/acs/patients/{patient_id}/link-code:
     post:
       tags:
@@ -1497,14 +1499,12 @@ components:
           anyOf:
           - type: string
             maxLength: 20
-            pattern: ^\+?[0-9]{8,15}$
           - type: 'null'
           title: Phone
         caregiver_phone:
           anyOf:
           - type: string
             maxLength: 20
-            pattern: ^\+?[0-9]{8,15}$
           - type: 'null'
           title: Caregiver Phone
         programs:
@@ -1640,14 +1640,12 @@ components:
           anyOf:
           - type: string
             maxLength: 20
-            pattern: ^\+?[0-9]{8,15}$
           - type: 'null'
           title: Phone
         caregiver_phone:
           anyOf:
           - type: string
             maxLength: 20
-            pattern: ^\+?[0-9]{8,15}$
           - type: 'null'
           title: Caregiver Phone
         programs:

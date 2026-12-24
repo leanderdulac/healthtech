@@ -84,7 +84,7 @@ Admin legado continua em `/api/v1/admin/device-patient-overrides`.
 - `days_of_week?: int[]` 1..7
 - `as_needed?: bool`
 
-`POST /api/v1/acs/patients` e `PATCH /api/v1/acs/patients/{patient_id}` aceitam:
+`POST /api/v1/acs/patients` (login ACS) e `PATCH /api/v1/acs/patients/{patient_id}` (login ACS **ou** `X-API-Key` com `care_plan:write`/`admin`, o mesmo perfil da Hígia) aceitam:
 
 ```json
 {
@@ -127,11 +127,30 @@ Auth: `care_plan:write` ou `admin`.
 {"command": "ACTIVATE_MEDICATION_REMINDERS_FROM_ENROLLMENT", "reconciled_by": "PROF-SINT-ENF01"}
 ```
 
+```json
+{
+  "command": "SET_MEDICATION_REMINDER_TIMES",
+  "medications": [
+    {"name": "Losartana 50 mg", "dosage": "1cp ao dia", "times": ["08:00"], "days_of_week": [1, 2, 3, 4, 5, 6, 7]}
+  ]
+}
+```
+
 - `SYNC_FROM_ENROLLMENT`: garante plano DRAFT e medicações idempotentes, sem conciliar.
-- `ACTIVATE_MEDICATION_REMINDERS_FROM_ENROLLMENT`: exige `reconciled_by`, concilia, ativa o plano e cria agendas.
+- `ACTIVATE_MEDICATION_REMINDERS_FROM_ENROLLMENT`: exige `reconciled_by`, concilia, ativa o plano e cria agendas. Sem consentimento vigente, ou se nenhuma medicação tiver horário válido, responde **422** com mensagem em português e a lista das medicações que precisam de posologia ou horário manual. O plano **não** fica `ACTIVE` com 0 agendas.
+- `SET_MEDICATION_REMINDER_TIMES`: a enfermagem grava `times` (`HH:MM`) no cadastro. Se o plano já estiver ativo, as agendas são recriadas.
 - 200 com `result` e `overview`
-- 422 comando inválido / regra do canal
+- 422 comando inválido / regra do canal / ativação sem agenda ou sem consentimento
 - 404 paciente inexistente
 - 503 cadastro ou migração 008 indisponível
 
-O helper de posologia (`12/12h`, `8/8h`, `às 8h`, `1x ao dia`, `manhã`, `noite`) só sugere horários; posologia não reconhecida não falha o cadastro.
+O helper de posologia reconhece, entre outros, `1cp ao dia`, `1pc ao dia`, `1 comp ao dia`, `1 comprimido ao dia`, `2cp ao dia`, `1cp de 12h em 12h`, `12/12h`, `de 12 em 12 horas`, `8/8h`, `de 8 em 8h`, `6/6h`, `1cp manhã e noite`, `1cp à noite`, `1cp em jejum`, além dos formatos já suportados (`1x ao dia`, `às 8h`, `manhã`, `noite`). Posologia não reconhecida não falha o cadastro; a enfermagem informa `times`.
+
+### Edição do cadastro pela enfermagem (Hígia)
+
+Auth: `X-API-Key` com `care_plan:write` ou `admin` (o mesmo da Hígia), **ou** Bearer ACS.
+
+- `GET /api/v1/acs/patients/{patient_id}` — detalhe + `ETag: "{registry_version}"`
+- `PATCH /api/v1/acs/patients/{patient_id}` — `If-Match` e `Idempotency-Key` obrigatórios. Aceita dados pessoais, telefone, `whatsapp_reminders_opt_in`, cuidador, `medications` (incluindo `times`), `device_id` e `risk_input` (recalcula `next2u-hospitalization-risk-v1`).
+
+Telefone: 10/11 dígitos, `0` no DDD, 12 dígitos com `0` à esquerda, ou prefixo `55`/`+55`. Número preenchido e inválido responde 422 com `Telefone inválido...`. Opt-in `PATIENT`/`BOTH` sem telefone válido do paciente responde 422 em vez de gravar só o cuidador.

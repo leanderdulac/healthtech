@@ -77,6 +77,7 @@ VENDOR_PACKAGES: dict[str, tuple[str, ...]] = {
     "acs": (
         "risk.py",
         "medication_schedule.py",
+        "phone.py",
         "auth.py",
         "auth0_mgmt.py",
         "config.py",

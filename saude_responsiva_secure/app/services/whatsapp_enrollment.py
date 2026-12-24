@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from app.services import whatsapp_care as care
 from src.acs.medication_schedule import reminder_times_for, send_window
+from src.acs.phone import phone_issue, to_e164_br
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +29,9 @@ COMMANDS = frozenset(
     {
         "SYNC_FROM_ENROLLMENT",
         "ACTIVATE_MEDICATION_REMINDERS_FROM_ENROLLMENT",
+        "SET_MEDICATION_REMINDER_TIMES",
     }
 )
-
-_PHONE_E164 = re.compile(r"^\+[1-9]\d{9,14}$")
 
 
 def safe_actor(actor: Optional[str]) -> str:
@@ -39,22 +39,6 @@ def safe_actor(actor: Optional[str]) -> str:
     if len(cleaned) >= 3:
         return cleaned[:128]
     return "care-write"
-
-
-def to_e164_br(phone: Optional[str]) -> Optional[str]:
-    raw = str(phone or "").strip()
-    if not raw:
-        return None
-    digits = re.sub(r"\D", "", raw)
-    if raw.startswith("+"):
-        candidate = "+" + digits
-    elif digits.startswith("55") and len(digits) in (12, 13):
-        candidate = "+" + digits
-    elif len(digits) in (10, 11):
-        candidate = "+55" + digits
-    else:
-        return None
-    return candidate if _PHONE_E164.fullmatch(candidate) else None
 
 
 def mask_phone(phone: Optional[str]) -> Optional[str]:
@@ -181,15 +165,16 @@ def apply_opt_in(
         wanted.append("PATIENT")
     if role in (None, "CAREGIVER", "BOTH") and caregiver_phone:
         wanted.append("CAREGIVER")
-    if role == "PATIENT" and not patient_phone:
-        result["blocked_reasons"].append("patient_phone_missing")
-    if role == "CAREGIVER" and not caregiver_phone:
-        result["blocked_reasons"].append("caregiver_phone_missing")
-    if role == "BOTH":
-        if not patient_phone:
-            result["blocked_reasons"].append("patient_phone_missing")
-        if not caregiver_phone:
-            result["blocked_reasons"].append("caregiver_phone_missing")
+    if role in ("PATIENT", "BOTH") and not patient_phone:
+        result["blocked_reasons"].append(
+            "patient_phone_invalid" if phone_issue(patient.get("phone")) == "invalid" else "patient_phone_missing"
+        )
+    if role in ("CAREGIVER", "BOTH") and not caregiver_phone:
+        result["blocked_reasons"].append(
+            "caregiver_phone_invalid" if phone_issue(patient.get("caregiver_phone")) == "invalid" else "caregiver_phone_missing"
+        )
+    if role is None and not patient_phone and phone_issue(patient.get("phone")) == "invalid":
+        result["blocked_reasons"].append("patient_phone_invalid")
     if not wanted:
         if "patient_phone_missing" not in result["blocked_reasons"] and "caregiver_phone_missing" not in result["blocked_reasons"]:
             result["blocked_reasons"].append("no_valid_phone")
@@ -276,29 +261,11 @@ def sync_medications_from_enrollment(
     now = care.iso(care.utcnow())
     professional = (reconciled_by or "").strip() or None
     if reconcile and not professional:
-        out["blocked_reasons"].append("reconciled_by_required")
-        return out
-    if reconcile:
-        try:
-            _ensure_selection(patient_id, professional or actor_id)
-        except Exception:
-            out["blocked_reasons"].append("whatsapp_selection_required")
-            return out
-        current_version = int(plan.get("plan_version") or 1)
-        plan = care.upsert_plan(
-            {
-                "care_plan_id": plan["care_plan_id"],
-                "patient_id": patient_id,
-                "origin": PLAN_ORIGIN,
-                "status": "ACTIVE",
-                "responsible_professional_id": professional,
-                "plan_version": current_version if plan.get("status") == "ACTIVE" else current_version + 1,
-                "timezone": plan.get("timezone") or "America/Sao_Paulo",
-            },
-            actor_id,
+        raise care.CareValidationError(
+            "Não é possível ativar os lembretes: informe reconciled_by com o profissional que conciliou a medicação."
         )
-        out["plan"] = plan
     pending_schedules: List[Dict[str, Any]] = []
+    needing_adjustment: List[Dict[str, Any]] = []
     for item in meds:
         if not isinstance(item, Mapping):
             continue
@@ -319,20 +286,24 @@ def sync_medications_from_enrollment(
             "reconciled_by": professional if reconcile else None,
             "reconciled_at": now if reconcile else None,
         }
-        saved = care.upsert_medication(plan["care_plan_id"], entry_id, payload, actor_id)
         times = reminder_times_for(item)
         days = item.get("days_of_week") or [1, 2, 3, 4, 5, 6, 7]
-        saved_out = {
-            **saved,
-            "name": name,
-            "dosage": dosage,
-            "as_needed": as_needed,
-            "times": times,
-            "days_of_week": days,
-            "times_source": "explicit" if item.get("times") else ("inferred" if times else "unrecognized"),
-        }
-        out["medications"].append(saved_out)
-        if not reconcile or as_needed or not times:
+        times_source = "explicit" if item.get("times") else ("inferred" if times else "unrecognized")
+        if reconcile and not as_needed and not times:
+            needing_adjustment.append({"name": name, "dosage": dosage, "reason": "posologia_sem_horario"})
+        if not reconcile:
+            saved = care.upsert_medication(plan["care_plan_id"], entry_id, payload, actor_id)
+            out["medications"].append(
+                {
+                    **saved,
+                    "name": name,
+                    "dosage": dosage,
+                    "as_needed": as_needed,
+                    "times": times,
+                    "days_of_week": days,
+                    "times_source": times_source,
+                }
+            )
             continue
         pending_schedules.append(
             {
@@ -344,8 +315,67 @@ def sync_medications_from_enrollment(
                 "days_of_week": days,
                 "valid_from": now,
                 "created_by": professional,
+                "payload": payload,
+                "name": name,
+                "dosage": dosage,
+                "as_needed": as_needed,
+                "times_source": times_source,
             }
         )
+    if reconcile:
+        schedulable = [p for p in pending_schedules if p["local_times"] and not p["as_needed"]]
+        if not schedulable:
+            names = ", ".join(
+                f"{m['name'] or 'medicação'} ({m['dosage'] or 'sem posologia'})" for m in needing_adjustment
+            ) or "nenhuma medicação com horário válido"
+            raise care.CareValidationError(
+                "Não é possível ativar os lembretes: nenhuma agenda válida seria criada. "
+                "Ajuste a posologia ou informe horários manuais (HH:MM) para: " + names + ".",
+                [f"{m['name']}: {m['dosage']}" for m in needing_adjustment] or ["no_valid_schedules"],
+            )
+        try:
+            _ensure_selection(patient_id, professional or actor_id)
+        except Exception as exc:
+            raise care.CareValidationError(
+                "Não é possível ativar os lembretes: o paciente precisa estar selecionado no canal WhatsApp."
+            ) from exc
+        current_version = int(plan.get("plan_version") or 1)
+        plan = care.upsert_plan(
+            {
+                "care_plan_id": plan["care_plan_id"],
+                "patient_id": patient_id,
+                "origin": PLAN_ORIGIN,
+                "status": "ACTIVE",
+                "responsible_professional_id": professional,
+                "plan_version": current_version if plan.get("status") == "ACTIVE" else current_version + 1,
+                "timezone": plan.get("timezone") or "America/Sao_Paulo",
+            },
+            actor_id,
+        )
+        out["plan"] = plan
+        ready_payloads = []
+        for item in pending_schedules:
+            saved = care.upsert_medication(plan["care_plan_id"], item["target_id"], item["payload"], actor_id)
+            out["medications"].append(
+                {
+                    **saved,
+                    "name": item["name"],
+                    "dosage": item["dosage"],
+                    "as_needed": item["as_needed"],
+                    "times": item["local_times"],
+                    "days_of_week": item["days_of_week"],
+                    "times_source": item["times_source"],
+                }
+            )
+            if item["as_needed"] or not item["local_times"]:
+                continue
+            ready_payloads.append({k: item[k] for k in (
+                "patient_id", "care_plan_id", "target_kind", "target_id", "local_times",
+                "days_of_week", "valid_from", "created_by",
+            )})
+        pending_schedules = ready_payloads
+        if needing_adjustment:
+            out["medications_needing_adjustment"] = needing_adjustment
     for payload in pending_schedules:
         try:
             out["schedules"].append(care.create_schedule(payload, actor_id))
@@ -359,14 +389,65 @@ def sync_medications_from_enrollment(
 def after_acs_write(patient: Mapping[str, Any], data: Mapping[str, Any], actor: str) -> None:
     """Hook do POST/PATCH ACS. Falha do canal não desfaz o cadastro."""
     opt_in = data.get("whatsapp_reminders_opt_in")
-    if not isinstance(opt_in, Mapping):
+    stored = patient.get("whatsapp_reminders_opt_in") if isinstance(patient.get("whatsapp_reminders_opt_in"), Mapping) else None
+    effective = opt_in if isinstance(opt_in, Mapping) else stored
+    touched = any(k in data for k in ("whatsapp_reminders_opt_in", "medications", "phone", "caregiver_phone", "caregiver_name"))
+    if not touched or not isinstance(effective, Mapping):
         return
     try:
-        applied = apply_opt_in(patient=patient, opt_in=opt_in, actor=actor)
+        applied = apply_opt_in(patient=patient, opt_in=effective, actor=actor)
         if applied.get("granted") and patient.get("medications"):
-            sync_medications_from_enrollment(patient, actor=actor, reconcile=False)
+            plan_status = None
+            if _schema_ready():
+                engine = care.require_schema()
+                from sqlalchemy import text
+
+                with engine.connect() as conn:
+                    row = care._row(
+                        conn.execute(
+                            text("SELECT status, responsible_professional_id FROM wa_care_plans WHERE care_plan_id=:id"),
+                            {"id": plan_id_for(str(patient.get("patient_id") or ""))},
+                        )
+                    )
+                if row:
+                    plan_status = row.get("status")
+                    professional = row.get("responsible_professional_id")
+                else:
+                    professional = None
+            else:
+                professional = None
+            if plan_status == "ACTIVE" and professional:
+                _refresh_active_schedules(patient, actor=actor, reconciled_by=str(professional))
+            else:
+                sync_medications_from_enrollment(patient, actor=actor, reconcile=False)
     except Exception as exc:
         logger.warning("Sincronização WhatsApp do cadastro ACS ignorada (%s)", type(exc).__name__)
+
+
+def _refresh_active_schedules(patient: Mapping[str, Any], *, actor: str, reconciled_by: str) -> Dict[str, Any]:
+    """Recria agendas de um plano já ativo depois de mudança de medicação/horário."""
+    patient_id = str(patient.get("patient_id") or "")
+    plan_id = plan_id_for(patient_id)
+    engine = care.require_schema()
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        rows = care._rows(
+            conn.execute(
+                text(
+                    "SELECT schedule_id FROM wa_care_schedules WHERE care_plan_id=:plan AND status IN ('ACTIVE','PAUSED','NEEDS_REVIEW')"
+                ),
+                {"plan": plan_id},
+            )
+        )
+    for row in rows:
+        try:
+            care.set_schedule_status(row["schedule_id"], "CANCELLED", actor)
+        except Exception:
+            logger.warning("Falha ao cancelar agenda antiga %s", row.get("schedule_id"))
+    return sync_medications_from_enrollment(
+        patient, actor=actor, reconcile=True, reconciled_by=reconciled_by
+    )
 
 
 def overview(patient: Mapping[str, Any]) -> Dict[str, Any]:
@@ -433,10 +514,15 @@ def overview(patient: Mapping[str, Any]) -> Dict[str, Any]:
         blocked.append("enrollment_medications_missing")
     if not granted_consents:
         blocked.append("whatsapp_consent_missing")
+    if phone_issue(patient.get("phone")) == "invalid":
+        blocked.append("patient_phone_invalid")
+    if phone_issue(patient.get("caregiver_phone")) == "invalid":
+        blocked.append("caregiver_phone_invalid")
     if not patient_phone and not caregiver_phone:
         blocked.append("no_valid_phone")
     if any(m["times_source"] == "unrecognized" and not m["as_needed"] for m in enrollment_meds):
         blocked.append("medication_times_unrecognized")
+    schedulable = [m for m in enrollment_meds if m.get("schedulable")]
     return {
         "ok": True,
         "patient_id": patient_id,
@@ -454,7 +540,13 @@ def overview(patient: Mapping[str, Any]) -> Dict[str, Any]:
         "consents": consents,
         "acs_plan": plan,
         "preview": preview,
-        "can_activate": ready and bool(enrollment_meds) and bool(granted_consents) and bool(patient_phone or caregiver_phone),
+        "can_activate": (
+            ready
+            and bool(enrollment_meds)
+            and bool(granted_consents)
+            and bool(patient_phone or caregiver_phone)
+            and bool(schedulable)
+        ),
         "activation_requires": "nurse_or_physician_reconciliation",
         "blocked_reasons": blocked,
         "governance": {
@@ -465,18 +557,119 @@ def overview(patient: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _apply_manual_times(patient: Mapping[str, Any], body: Mapping[str, Any], actor: str) -> Dict[str, Any]:
+    requested = body.get("medications")
+    if not isinstance(requested, list) or not requested:
+        raise care.CareValidationError(
+            "Informe medications com name, dosage e times (HH:MM) para cada medicação a ajustar."
+        )
+    current = [dict(item) for item in (patient.get("medications") or []) if isinstance(item, Mapping)]
+    if not current:
+        raise care.CareValidationError("Cadastro sem medicações para ajustar horários.")
+    from src.acs.medication_schedule import times_in_window
+
+    updates = 0
+    for req in requested:
+        if not isinstance(req, Mapping):
+            continue
+        name = str(req.get("name") or "").strip()
+        dosage = str(req.get("dosage") or "").strip()
+        raw_times = req.get("times") or []
+        if not name:
+            raise care.CareValidationError("Cada item de medications exige name.")
+        times = times_in_window(str(t) for t in raw_times)
+        if not times:
+            raise care.CareValidationError(
+                f"Horários inválidos ou fora da janela de envio para {name}. Use HH:MM entre 08:00 e 20:00."
+            )
+        matched = False
+        for item in current:
+            if str(item.get("name") or "").strip() == name and (
+                not dosage or str(item.get("dosage") or "").strip() == dosage
+            ):
+                item["times"] = times
+                if req.get("days_of_week") is not None:
+                    item["days_of_week"] = req.get("days_of_week")
+                matched = True
+                updates += 1
+                break
+        if not matched:
+            raise care.CareValidationError(f"Medicação '{name}' não encontrada no cadastro.")
+    if not updates:
+        raise care.CareValidationError("Nenhuma medicação foi atualizada.")
+    from src.acs.store import AcsError, replace_patient_medications
+
+    try:
+        saved = replace_patient_medications(str(patient.get("patient_id") or ""), current, safe_actor(actor))
+    except AcsError as exc:
+        raise care.CareValidationError(f"Não foi possível gravar os horários ({exc.code}).") from exc
+    return saved
+
+
 def run_command(patient: Mapping[str, Any], body: Mapping[str, Any], actor: str) -> Dict[str, Any]:
     command = str(body.get("command") or "").strip()
     if command not in COMMANDS:
         raise care.CareValidationError("command inválido.")
     opt_in = patient.get("whatsapp_reminders_opt_in") if isinstance(patient.get("whatsapp_reminders_opt_in"), Mapping) else None
     if opt_in and opt_in.get("granted"):
-        apply_opt_in(patient=patient, opt_in=opt_in, actor=actor)
+        applied = apply_opt_in(patient=patient, opt_in=opt_in, actor=actor)
+    else:
+        applied = None
+    if command == "SET_MEDICATION_REMINDER_TIMES":
+        saved = _apply_manual_times(patient, body, actor)
+        plan_status = None
+        professional = None
+        if _schema_ready():
+            engine = care.require_schema()
+            from sqlalchemy import text
+
+            with engine.connect() as conn:
+                row = care._row(
+                    conn.execute(
+                        text("SELECT status, responsible_professional_id FROM wa_care_plans WHERE care_plan_id=:id"),
+                        {"id": plan_id_for(str(saved.get("patient_id") or patient.get("patient_id") or ""))},
+                    )
+                )
+            if row:
+                plan_status = row.get("status")
+                professional = row.get("responsible_professional_id")
+        if plan_status == "ACTIVE" and professional:
+            synced = _refresh_active_schedules(saved, actor=actor, reconciled_by=str(professional))
+        else:
+            synced = sync_medications_from_enrollment(saved, actor=actor, reconcile=False)
+        return {"ok": True, "command": command, "result": synced, "overview": overview(saved), "patient": {
+            "patient_id": saved.get("patient_id"),
+            "registry_version": saved.get("registry_version"),
+            "medications": saved.get("medications"),
+        }}
     reconcile = command == "ACTIVATE_MEDICATION_REMINDERS_FROM_ENROLLMENT"
+    if reconcile:
+        if not (opt_in and opt_in.get("granted")):
+            raise care.CareValidationError(
+                "Não é possível ativar os lembretes: consentimento WhatsApp ausente. "
+                "Registre o aceite do paciente e/ou cuidador antes de ativar."
+            )
+        consents = _active_consents(str(patient.get("patient_id") or "")) if _schema_ready() else []
+        if not consents:
+            reasons = (applied or {}).get("blocked_reasons") or ["whatsapp_consent_missing"]
+            raise care.CareValidationError(
+                "Não é possível ativar os lembretes: consentimento WhatsApp ausente ou telefone inválido. "
+                + ", ".join(str(r) for r in reasons),
+                [str(r) for r in reasons],
+            )
+        if not (body.get("reconciled_by") or "").strip():
+            raise care.CareValidationError(
+                "Não é possível ativar os lembretes: informe reconciled_by com o profissional que conciliou a medicação."
+            )
     synced = sync_medications_from_enrollment(
         patient,
         actor=actor,
         reconcile=reconcile,
         reconciled_by=body.get("reconciled_by"),
     )
+    if reconcile and not synced.get("schedules"):
+        raise care.CareValidationError(
+            "Não é possível ativar os lembretes: nenhuma agenda válida foi criada. "
+            "Ajuste a posologia ou informe horários manuais (HH:MM)."
+        )
     return {"ok": True, "command": command, "result": synced, "overview": overview(patient)}

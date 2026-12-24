@@ -15,17 +15,39 @@ from typing import Any, Iterable, List, Mapping, Optional, Sequence
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _DEFAULT_DAYS = (1, 2, 3, 4, 5, 6, 7)
 
-# Ordem importa: padrões mais específicos primeiro.
+# Intervalo: 12/12h, 12/12, de 12 em 12 horas, de 12h em 12h, 12h em 12h, 8/8h.
 _INTERVAL_RE = re.compile(
-    r"(?:de\s+)?(\d{1,2})\s*(?:/|em)\s*\1\s*h(?:oras?)?",
+    r"(?:de\s+)?(\d{1,2})\s*(?:h(?:oras?)?)?\s*(?:/|em)\s*\1\s*(?:h(?:oras?)?)?",
     re.IGNORECASE,
 )
 _CLOCK_RE = re.compile(
-    r"(?:as|às|a[s]?)\s*(\d{1,2})(?:[:h](\d{2}))?\s*h?",
+    r"(?:(?<![a-z])as|(?<![a-z])a)\s*(\d{1,2})(?:[:h](\d{2}))?\s*h?",
     re.IGNORECASE,
 )
 _BARE_HOUR_RE = re.compile(r"\b(\d{1,2})\s*h(?:oras?)?\b", re.IGNORECASE)
 _NX_RE = re.compile(r"\b([123])\s*x\s*(?:ao\s+dia|\/\s*dia|dia)?\b", re.IGNORECASE)
+_DOSE_UNIT = (
+    r"(?:cp|cps|pc|pcs|comp|comps|comprimidos?|capsulas?|caps?|drageas?|"
+    r"gotas?|ui|ml|saches?|envelopes?|ampolas?)?"
+)
+_DAILY_COUNT_RE = re.compile(
+    rf"\b([123]|uma|duas|tres)\s*(?:x|vez(?:es)?)?\s*{_DOSE_UNIT}\s*(?:ao|por|/)\s*dia\b",
+    re.IGNORECASE,
+)
+_ONCE_A_DAY_RE = re.compile(
+    r"\b(1x ao dia|uma vez ao dia|uma vez por dia|1 vez ao dia|1 vez por dia|"
+    r"diario|diariamente|todo dia|todos os dias)\b",
+    re.IGNORECASE,
+)
+_TWICE_A_DAY_RE = re.compile(
+    r"\b(2x ao dia|duas vezes ao dia|duas vezes por dia|2 vezes ao dia|2 vezes por dia)\b",
+    re.IGNORECASE,
+)
+_THRICE_A_DAY_RE = re.compile(
+    r"\b(3x ao dia|tres vezes ao dia|tres vezes por dia|3 vezes ao dia|3 vezes por dia)\b",
+    re.IGNORECASE,
+)
+_COUNT_WORDS = {"uma": 1, "duas": 2, "tres": 3}
 
 
 def send_window() -> tuple[str, str]:
@@ -81,6 +103,32 @@ def _spread(count: int) -> List[str]:
     return ["08:00", "14:00", "20:00"]
 
 
+def _interval_times(step: int) -> List[str]:
+    found: List[str] = []
+    hour = 8
+    guard = 0
+    while guard < 12:
+        token = _hour_token(hour % 24)
+        if token:
+            found.append(token)
+        hour += step
+        guard += 1
+        if hour >= 8 + 24:
+            break
+    return times_in_window(found)
+
+
+def _count_from_token(token: str) -> Optional[int]:
+    raw = (token or "").strip().lower()
+    if raw in _COUNT_WORDS:
+        return _COUNT_WORDS[raw]
+    if raw.isdigit():
+        value = int(raw)
+        if 1 <= value <= 3:
+            return value
+    return None
+
+
 def suggest_times_from_dosage(dosage: Optional[str]) -> List[str]:
     """Sugere HH:MM a partir de posologia em português. Lista vazia se não reconhecer."""
     raw = (dosage or "").strip()
@@ -93,17 +141,7 @@ def suggest_times_from_dosage(dosage: Optional[str]) -> List[str]:
     if interval:
         step = int(interval.group(1))
         if step > 0:
-            hour = 8
-            guard = 0
-            while guard < 12:
-                token = _hour_token(hour % 24)
-                if token:
-                    found.append(token)
-                hour += step
-                guard += 1
-                if hour >= 8 + 24:
-                    break
-            return times_in_window(found)
+            return _interval_times(step)
 
     clocks = []
     for match in _CLOCK_RE.finditer(text):
@@ -125,11 +163,16 @@ def suggest_times_from_dosage(dosage: Optional[str]) -> List[str]:
     nx = _NX_RE.search(text)
     if nx:
         return times_in_window(_spread(int(nx.group(1))))
-    if re.search(r"\b(1x ao dia|uma vez ao dia|uma vez por dia|diario|diariamente)\b", text):
+    daily = _DAILY_COUNT_RE.search(text)
+    if daily:
+        count = _count_from_token(daily.group(1))
+        if count:
+            return times_in_window(_spread(count))
+    if _ONCE_A_DAY_RE.search(text):
         return times_in_window(["08:00"])
-    if re.search(r"\b(2x ao dia|duas vezes ao dia|duas vezes por dia)\b", text):
+    if _TWICE_A_DAY_RE.search(text):
         return times_in_window(["08:00", "20:00"])
-    if re.search(r"\b(3x ao dia|tres vezes ao dia|tres vezes por dia)\b", text):
+    if _THRICE_A_DAY_RE.search(text):
         return times_in_window(["08:00", "14:00", "20:00"])
 
     bare = _BARE_HOUR_RE.search(text)

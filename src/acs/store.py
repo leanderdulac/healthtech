@@ -236,6 +236,8 @@ def set_assignments_conn(conn, actor_ref: str, unique: Sequence[Territory], admi
 
 def _territory_where(principal: AcsPrincipal, prefix: str = "") -> tuple[str, dict[str, Any]]:
     """OR das lotações; sempre presente (principal sem lotação nunca chega aqui)."""
+    if getattr(principal, "clinic_wide", False):
+        return "1 = 1", {}
     if not principal.assignments:
         return "1 = 0", {}
     parts, params = [], {}
@@ -752,6 +754,35 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
     return patient
 
 
+def replace_patient_medications(patient_id: str, medications: list[dict[str, Any]], actor_ref: str) -> dict[str, Any]:
+    """Atualiza só a lista de medicamentos (horários manuais da enfermagem)."""
+    from sqlalchemy import text
+
+    principal = AcsPrincipal(actor_ref=actor_ref, assignments=(), clinic_wide=True)
+    with _engine().begin() as conn:
+        if not _enrollments_have_care(conn):
+            raise AcsError(503, "ACS_CARE_SCHEMA_MISSING")
+        current = _visible_patient(conn, principal, patient_id)
+        if current is None:
+            raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
+        expected = int(current.get("registry_version") or 1)
+        conn.execute(
+            text(
+                "UPDATE enrollments SET medications = :meds, registry_version = :next_version, updated_at = :now "
+                "WHERE patient_id = :pid AND registry_version = :expected"
+            ),
+            {
+                "meds": _seal_medications(medications),
+                "next_version": expected + 1,
+                "now": _ts(conn),
+                "pid": patient_id,
+                "expected": expected,
+            },
+        )
+        _audit(conn, actor_ref, "patient.medications.update", "patient", ref_hash("pat", patient_id), "ok")
+    return get_patient(principal, patient_id)
+
+
 def _device_id_informed(value: Any) -> bool:
     if value is None:
         return False
@@ -862,7 +893,7 @@ def _record_risk_assessment(conn, principal: AcsPrincipal, patient: dict[str, An
         "evaluated_at": _now().replace(tzinfo=UTC).isoformat().replace("+00:00", "Z"),
         "registry_version": registry_version,
         "assessment_id": assessment_id,
-        "facts_source": "ACS_TABLET",
+        "facts_source": "CLINIC_NURSING" if getattr(principal, "clinic_wide", False) else "ACS_TABLET",
     }
     conn.execute(
         text(
@@ -877,7 +908,7 @@ def _record_risk_assessment(conn, principal: AcsPrincipal, patient: dict[str, An
             "rule": RISK_RULE_VERSION,
             "inp": _seal(json.dumps(facts, separators=(",", ":")), f"acs_patient_risk.risk_input:{assessment_id}"),
             "asm": _seal(json.dumps(official, ensure_ascii=False, separators=(",", ":")), f"acs_patient_risk.assessment:{assessment_id}"),
-            "src": "ACS_TABLET",
+            "src": "CLINIC_NURSING" if getattr(principal, "clinic_wide", False) else "ACS_TABLET",
             "by": principal.actor_ref,
             "at": _ts(conn),
         },

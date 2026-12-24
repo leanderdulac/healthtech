@@ -37,8 +37,11 @@ class Territory:
 class AcsPrincipal:
     actor_ref: str
     assignments: tuple[Territory, ...]
+    clinic_wide: bool = False
 
     def covers(self, municipality_id: Any, ubs_id: Any, microarea_id: Any) -> bool:
+        if self.clinic_wide:
+            return True
         return any(
             t.municipality_id == municipality_id and t.ubs_id == ubs_id and t.microarea_id == microarea_id
             for t in self.assignments
@@ -97,6 +100,43 @@ def verify_access_token(token: str, cfg: AcsAuthConfig) -> dict[str, Any]:
         jwks_provider=lambda force: _fetch_jwks(cfg, force=force),
         expected_azp=cfg.native_client_id or None,
     )
+
+
+def clinic_principal_from_api_key(api_key: str) -> AcsPrincipal:
+    """Enfermagem/Hígia: chave care_plan:write ou admin, sem lotação ACS."""
+    digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:32]
+    return AcsPrincipal(actor_ref="clinic_" + digest, assignments=(), clinic_wide=True)
+
+
+def get_acs_or_clinic_principal(request: Request) -> AcsPrincipal:
+    """ACS (Bearer + lotação) ou enfermagem/clínica (X-API-Key care_plan:write/admin)."""
+    ensure_enabled()
+    api_key = (request.headers.get("x-api-key") or "").strip()
+    if api_key:
+        try:
+            from app.security.auth import get_key_scopes, verify_api_key
+        except ImportError:  # monólito
+            from src.security.auth import get_key_scopes, verify_api_key
+
+        if verify_api_key(api_key):
+            scopes = get_key_scopes(api_key)
+            if scopes & {"admin", "care_plan:write"}:
+                principal = clinic_principal_from_api_key(api_key)
+                request.state.acs_actor_ref = principal.actor_ref
+                return principal
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "ACS_CLINIC_SCOPE_REQUIRED",
+                    "message": "A edição de cadastro pela enfermagem exige o escopo care_plan:write ou admin.",
+                },
+            )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error_code": "ACS_API_KEY_INVALID", "message": "API key inválida ou ausente."},
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+    return get_acs_principal(request)
 
 
 def get_acs_principal(request: Request) -> AcsPrincipal:
