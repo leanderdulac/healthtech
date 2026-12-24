@@ -50,7 +50,13 @@ def main() -> int:
     for path, ops in spec["paths"].items():
         for method, op in ops.items():
             is_admin = path.startswith("/api/v1/admin/")
-            op["security"] = [{"adminApiKey": []}] if is_admin else [{"acsBearer": []}]
+            clinic_edit = path == "/api/v1/acs/patients/{patient_id}" and method in ("get", "patch")
+            if is_admin:
+                op["security"] = [{"adminApiKey": []}]
+            elif clinic_edit:
+                op["security"] = [{"acsBearer": []}, {"adminApiKey": []}]
+            else:
+                op["security"] = [{"acsBearer": []}]
             if not is_admin:
                 op.setdefault("responses", {}).update({k: {"description": v} for k, v in ERRORS.items()})
                 if method in ("post", "patch", "put"):

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -18,8 +18,10 @@ from src.acs.auth import (
     AcsPrincipal,
     actor_ref_for_subject,
     ensure_enabled,
+    get_acs_or_clinic_principal,
     get_acs_principal,
 )
+from src.acs.phone import PHONE_INVALID_MESSAGE, canonicalize_stored_phone
 from src.acs.store import AcsError, CommandResult
 
 try:
@@ -59,6 +61,56 @@ def _after_whatsapp_commit(principal: AcsPrincipal, patient: dict[str, Any], dat
         pass
 
 
+def _assert_clinic_patient_access(request_api_key: str | None, patient_id: str, principal: AcsPrincipal) -> None:
+    if not principal.clinic_wide:
+        return
+    try:
+        from app.security.auth import check_patient_authorization
+    except ImportError:
+        from src.security.auth import check_patient_authorization
+
+    if request_api_key and not check_patient_authorization(request_api_key, patient_id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "ACS_PATIENT_FORBIDDEN",
+                "message": "A chave da enfermagem não tem autorização para este paciente.",
+            },
+        )
+
+
+def _assert_opt_in_phones(data: dict[str, Any], existing: dict[str, Any] | None = None) -> None:
+    opt_in = data.get("whatsapp_reminders_opt_in")
+    if not isinstance(opt_in, dict) or not opt_in.get("granted"):
+        return
+    from src.acs.phone import phone_issue, to_e164_br
+
+    role = str(opt_in.get("recipient_role") or "").strip().upper() or None
+    patient_phone = data["phone"] if "phone" in data else (existing or {}).get("phone")
+    caregiver_phone = data["caregiver_phone"] if "caregiver_phone" in data else (existing or {}).get("caregiver_phone")
+    problems: list[str] = []
+    if role in ("PATIENT", "BOTH") and not to_e164_br(patient_phone):
+        if phone_issue(patient_phone) == "invalid":
+            problems.append("Telefone do paciente inválido para consentimento WhatsApp.")
+        else:
+            problems.append("Telefone do paciente ausente: o consentimento WhatsApp do paciente não pode ser gravado.")
+    if role in ("CAREGIVER", "BOTH") and not to_e164_br(caregiver_phone):
+        if phone_issue(caregiver_phone) == "invalid":
+            problems.append("Telefone do cuidador inválido para consentimento WhatsApp.")
+        else:
+            problems.append("Telefone do cuidador ausente: o consentimento WhatsApp do cuidador não pode ser gravado.")
+    if role is None and not to_e164_br(patient_phone) and not to_e164_br(caregiver_phone):
+        if phone_issue(patient_phone) == "invalid" or phone_issue(caregiver_phone) == "invalid":
+            problems.append("Telefone inválido para consentimento WhatsApp.")
+        else:
+            problems.append("Nenhum telefone válido para gravar o consentimento WhatsApp.")
+    if problems:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "ACS_WHATSAPP_PHONE_INVALID", "message": " ".join(problems), "reasons": problems},
+        )
+
+
 # ------------------------------------------------------------------ modelos
 
 
@@ -72,13 +124,20 @@ _PHONE_FORMATTING = str.maketrans("", "", " ().-\t")
 def _optional_phone(value: Any) -> Any:
     """Telefone é opcional no cadastro: vazio/só espaços vira ``None``.
 
-    Máscaras comuns (``(31) 98888-1032``) são normalizadas para dígitos; o formato
-    (8–15 dígitos, ``+`` opcional) continua validado quando o campo é preenchido.
+    Máscaras comuns (``(31) 98888-1032``), 0 no DDD e prefixo 55/+55 são
+    normalizados. Número preenchido e inválido falha com mensagem clara.
     """
+    if value is None:
+        return None
     if isinstance(value, str):
         cleaned = value.strip().translate(_PHONE_FORMATTING)
-        return cleaned or None
-    return value
+        if not cleaned:
+            return None
+        value = cleaned
+    try:
+        return canonicalize_stored_phone(str(value) if value is not None else None)
+    except ValueError as exc:
+        raise ValueError(str(exc) or PHONE_INVALID_MESSAGE) from exc
 
 
 def _strip_text(value: Any) -> Any:
@@ -285,8 +344,8 @@ class MeOut(BaseModel):
 
 class PatientCreate(RegistryFields, CaregiverMedicationsFields, RiskInputField, Strict):
     display_name: str = Field(..., min_length=2, max_length=120)
-    phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
-    caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+    phone: str | None = Field(default=None, max_length=20)
+    caregiver_phone: str | None = Field(default=None, max_length=20)
     programs: list[str] = Field(default_factory=list, max_length=20)
     diseases: list[str] = Field(default_factory=list, max_length=30)
     isolation_social: bool = False
@@ -315,8 +374,8 @@ class PatientCreate(RegistryFields, CaregiverMedicationsFields, RiskInputField, 
 
 class PatientPatch(RegistryFields, CaregiverMedicationsFields, RiskInputField, Strict):
     display_name: str | None = Field(default=None, min_length=2, max_length=120)
-    phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
-    caregiver_phone: str | None = Field(default=None, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+    phone: str | None = Field(default=None, max_length=20)
+    caregiver_phone: str | None = Field(default=None, max_length=20)
     programs: list[str] | None = Field(default=None, max_length=20)
     diseases: list[str] | None = Field(default=None, max_length=30)
     isolation_social: bool | None = None
@@ -452,7 +511,13 @@ def acs_list_patients(
 
 
 @router.get("/patients/{patient_id}")
-def acs_get_patient(patient_id: str, response: Response, principal: AcsPrincipal = Depends(get_acs_principal)):
+def acs_get_patient(
+    patient_id: str,
+    response: Response,
+    request: Request,
+    principal: AcsPrincipal = Depends(get_acs_or_clinic_principal),
+):
+    _assert_clinic_patient_access(request.headers.get("x-api-key"), patient_id, principal)
     try:
         patient = store.get_patient(principal, patient_id)
     except AcsError as exc:
@@ -468,6 +533,7 @@ def acs_create_patient(
     principal: AcsPrincipal = Depends(get_acs_principal),
 ):
     data = body.model_dump(mode="json")
+    _assert_opt_in_phones(data)
     response = _run(principal, idempotency_key, "patient.create", data,
                     lambda conn: (201, store.create_patient(conn, principal, data)))
     try:
@@ -490,12 +556,22 @@ def _parse_if_match(value: str | None) -> int:
 def acs_update_patient(
     patient_id: str,
     body: PatientPatch,
+    request: Request,
     if_match: str | None = Header(default=None, alias="If-Match"),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    principal: AcsPrincipal = Depends(get_acs_principal),
+    principal: AcsPrincipal = Depends(get_acs_or_clinic_principal),
 ):
+    _assert_clinic_patient_access(request.headers.get("x-api-key"), patient_id, principal)
     expected = _parse_if_match(if_match)
     changes = body.model_dump(exclude_unset=True, mode="json")
+    try:
+        existing = store.get_patient(principal, patient_id)
+    except AcsError as exc:
+        raise _error(exc) from exc
+    merged = {**existing, **changes}
+    if "whatsapp_reminders_opt_in" not in changes:
+        merged["whatsapp_reminders_opt_in"] = existing.get("whatsapp_reminders_opt_in")
+    _assert_opt_in_phones(merged, existing)
     response = _run(principal, idempotency_key, "patient.update", {"patient_id": patient_id, "expected": expected, "changes": changes},
                     lambda conn: (200, store.update_patient(conn, principal, patient_id, expected, changes)))
     try:

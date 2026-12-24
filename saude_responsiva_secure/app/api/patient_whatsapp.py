@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -16,9 +16,17 @@ router = APIRouter(prefix="/api/v1/patients", tags=["whatsapp-care"])
 _write = Depends(require_scope(CARE_PLAN_WRITE_SCOPE))
 
 
+class MedicationTimesIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    dosage: Optional[str] = Field(default="", max_length=200)
+    times: List[str] = Field(..., min_length=1, max_length=6)
+    days_of_week: Optional[List[int]] = None
+
+
 class CommandIn(BaseModel):
     command: str = Field(..., min_length=3, max_length=80)
     reconciled_by: Optional[str] = Field(default=None, max_length=128)
+    medications: Optional[List[MedicationTimesIn]] = None
 
 
 def _load_patient(patient_id: str) -> dict[str, Any]:
