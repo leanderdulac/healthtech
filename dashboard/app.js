@@ -578,6 +578,8 @@ document.addEventListener("DOMContentLoaded", () => {
         base.last_seen = row.last_seen || base.last_seen;
         base.received_at = row.received_at || base.received_at;
         base.last_seen_local = row.last_seen_local || base.last_seen_local;
+        if (row.watch_battery_pct != null) base.watch_battery_pct = row.watch_battery_pct;
+        if (row.watch_battery_at) base.watch_battery_at = row.watch_battery_at;
         return base;
     }
 
@@ -622,6 +624,17 @@ document.addEventListener("DOMContentLoaded", () => {
             last_bp_at: ing.last_bp_at,
             latest: ing
         };
+        const battery = typeof fleetLogic.batteryFromFrame === "function"
+            ? fleetLogic.batteryFromFrame(ing)
+            : null;
+        if (battery && battery.present) {
+            next.watch_battery_pct = battery.watch_battery_pct;
+            next.watch_battery_at = battery.watch_battery_at;
+        } else if (ing.watch_battery_pct != null && typeof fleetLogic.validBattery === "function"
+            && fleetLogic.validBattery(ing.watch_battery_pct) != null) {
+            next.watch_battery_pct = fleetLogic.validBattery(ing.watch_battery_pct);
+            if (ing.watch_battery_at) next.watch_battery_at = ing.watch_battery_at;
+        }
         const merged = typeof fleetLogic.carryLastActivity === "function"
             ? fleetLogic.carryLastActivity(existing, next)
             : next;

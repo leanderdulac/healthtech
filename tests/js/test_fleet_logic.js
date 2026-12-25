@@ -72,4 +72,29 @@ assert.strictEqual(keptBattery.watch_battery_pct, 41);
 assert.strictEqual(keptBattery.watch_battery_at, "t0");
 assert.strictEqual(logic.carryLastActivity({}, { received_at: "t1" }).watch_battery_pct, null);
 
+const fromTop = logic.batteryFromFrame({ watch_battery_pct: 63, watch_battery_at: "t-bat", received_at: "t1" });
+assert.strictEqual(fromTop.present, true);
+assert.strictEqual(fromTop.watch_battery_pct, 63);
+assert.strictEqual(fromTop.watch_battery_at, "t-bat");
+const fromExtra = logic.batteryFromFrame({ extra: { watch_battery_pct: 0 }, received_at: "t2" });
+assert.strictEqual(fromExtra.present, true);
+assert.strictEqual(fromExtra.watch_battery_pct, 0);
+assert.strictEqual(fromExtra.watch_battery_at, "t2");
+const fromRaw = logic.batteryFromFrame({ raw_telemetry: { watch_battery_pct: 19 }, timestamp: "t3" });
+assert.strictEqual(fromRaw.watch_battery_pct, 19);
+const absent = logic.batteryFromFrame({ received_at: "t4" });
+assert.strictEqual(absent.present, false);
+assert.strictEqual(absent.watch_battery_pct, null);
+const keptLive = logic.carryLastActivity(
+    { watch_battery_pct: 41, watch_battery_at: "t0" },
+    { received_at: "t5" }
+);
+assert.strictEqual(keptLive.watch_battery_pct, 41);
+const updatedLive = logic.carryLastActivity(
+    { watch_battery_pct: 41, watch_battery_at: "t0" },
+    { received_at: "t6", watch_battery_pct: 18, watch_battery_at: "t6" }
+);
+assert.strictEqual(updatedLive.watch_battery_pct, 18);
+assert.strictEqual(updatedLive.watch_battery_at, "t6");
+
 console.log("ok fleet_logic.js");
