@@ -35,6 +35,8 @@ _PUBLIC_DEVICE_FIELDS = (
     "last_steps_at",
     "last_bp_at",
     "last_spo2_at",
+    "watch_battery_pct",
+    "watch_battery_at",
     "synthetic",
 )
 

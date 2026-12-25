@@ -82,6 +82,26 @@
         return n == null ? "—" : n + "%";
     }
 
+    function batteryFromFrame(frame) {
+        const row = frame && typeof frame === "object" ? frame : {};
+        const extra = row.extra && typeof row.extra === "object" ? row.extra : {};
+        const raw = row.raw_telemetry && typeof row.raw_telemetry === "object" ? row.raw_telemetry : {};
+        const candidates = [row.watch_battery_pct, extra.watch_battery_pct, raw.watch_battery_pct];
+        let pct = null;
+        for (let i = 0; i < candidates.length; i += 1) {
+            const n = validBattery(candidates[i]);
+            if (n != null) {
+                pct = n;
+                break;
+            }
+        }
+        if (pct == null) {
+            return { watch_battery_pct: null, watch_battery_at: null, present: false };
+        }
+        const at = row.watch_battery_at || extra.watch_battery_at || raw.watch_battery_at || activityStamp(row);
+        return { watch_battery_pct: pct, watch_battery_at: at || null, present: true };
+    }
+
     function carryLastActivity(previous, incoming) {
         const row = Object.assign({}, incoming || {});
         const prev = previous || {};
@@ -161,6 +181,7 @@
     return {
         validBattery,
         formatBattery,
+        batteryFromFrame,
         ONLINE_WITHIN_MS,
         parseStamp,
         isRecentLiveStamp,

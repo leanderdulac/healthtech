@@ -11,8 +11,30 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from src.ops.device_registry import is_synthetic_device, list_devices
+from src.ops.live_devices import valid_battery_pct
 from src.ops.live_watch_bridge import fetch_secure_fleet
 from src.ops.timestamps import age_seconds, is_online, local_display, now_utc, parse_timestamp, utc_iso
+
+
+def _battery_fields(row: Dict[str, Any]) -> tuple[Optional[int], Optional[str]]:
+    """Bateria 0..100 e o instante da leitura. Ausente, nulo ou lixo viram None."""
+    extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+    raw = row.get("raw_telemetry") if isinstance(row.get("raw_telemetry"), dict) else {}
+    pct = valid_battery_pct(row.get("watch_battery_pct"))
+    if pct is None and extra.get("watch_battery_pct") is not None:
+        pct = valid_battery_pct(extra.get("watch_battery_pct"))
+    if pct is None:
+        pct = valid_battery_pct(raw.get("watch_battery_pct"))
+    if pct is None:
+        return None, None
+    stamp = row.get("watch_battery_at") or extra.get("watch_battery_at") or raw.get("watch_battery_at")
+    if isinstance(stamp, str):
+        stamp = stamp.strip() or None
+    elif stamp is not None:
+        stamp = str(stamp)
+    else:
+        stamp = None
+    return pct, stamp
 
 
 def _normalize(row: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
@@ -45,6 +67,9 @@ def _normalize(row: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
         "app_version": row.get("app_version"),
         "reported_patient_id": row.get("reported_patient_id"),
     }
+    battery_pct, battery_at = _battery_fields(row)
+    item["watch_battery_pct"] = battery_pct
+    item["watch_battery_at"] = battery_at
     if is_synthetic_device(row) or is_synthetic_device(item):
         item["synthetic"] = True
     return item

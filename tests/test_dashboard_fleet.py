@@ -176,6 +176,8 @@ def test_fleet_summary_is_public_and_hides_synthetics():
                 "last_steps_at",
                 "last_bp_at",
                 "last_spo2_at",
+                "watch_battery_pct",
+                "watch_battery_at",
                 "synthetic",
             }
         )
@@ -383,7 +385,8 @@ def test_painel_principal_moves_sidebar_into_settings_drawer():
     assert "bindSettingsPanel" in app_js
     assert "settings_panel.js?v=20261130a" in html
     assert "style.css?v=20261218a" in html
-    assert "app.js?v=20261218a" in html
+    assert "app.js?v=20261225a" in html
+    assert "fleet_logic.js?v=20261225a" in html
     assert "scorecard.js?v=20261218a" in html
     assert 'data-tab="scorecard"' in html
     assert "device_details.js?v=20261212a" in html
