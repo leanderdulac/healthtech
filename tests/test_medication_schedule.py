@@ -64,3 +64,10 @@ def test_public_medication_keeps_legacy_shape():
 
 def test_window_filters_outside_hours():
     assert times_in_window(["07:59", "08:00", "20:00", "20:01"]) == ["08:00", "20:00"]
+
+
+def test_night_period_survives_clock_outside_window():
+    assert suggest_times_from_dosage("tomar à noite às 21h") == ["20:00"]
+    assert suggest_times_from_dosage("1cp à noite às 21h") == ["20:00"]
+    assert suggest_times_from_dosage("às 21h") == []
+    assert suggest_times_from_dosage("tomar à noite às 20h") == ["20:00"]

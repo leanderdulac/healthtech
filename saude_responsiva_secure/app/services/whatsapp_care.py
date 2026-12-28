@@ -68,6 +68,12 @@ SCHEDULE_STATUSES = frozenset({"ACTIVE", "PAUSED", "CANCELLED", "NEEDS_REVIEW"})
 POSITIVE_RANK = {"PENDING": 0, "CLAIMED": 1, "SENT": 2, "DELIVERED": 3, "READ": 4}
 TERMINAL_STATUSES = frozenset({"FAILED", "CANCELLED", "EXPIRED", "UNCERTAIN", "DRY_RUN"})
 PROVIDER_STATUSES = frozenset({"SENT", "DELIVERED", "READ", "FAILED", "SESSION_CLOSED"})
+# Conector SM Click: segundo envio ao mesmo telefone na janela de correlação.
+DEFERRED_SAME_RECIPIENT = "deferred_same_recipient"
+DEFERRED_RETRY_MINUTES = 15
+DEFERRED_MAX_ATTEMPTS = 12
+# Meta: corpo do modelo ≤ 1024; o texto fixo + rodapé deixam folga para a lista.
+GROUPED_MEDICATION_CONTENT_MAX = 800
 
 # Relatos (códigos fechados, sem texto livre).
 REPORT_CODES = frozenset(
@@ -968,6 +974,74 @@ def _window(settings) -> Tuple[time, time]:
     return parse_hhmm(settings.whatsapp_care_plan_window_start), parse_hhmm(settings.whatsapp_care_plan_window_end)
 
 
+def _split_csv(value: Any) -> List[str]:
+    return [part for part in str(value or "").split(",") if part]
+
+
+def max_distinct_reminder_times_per_day(
+    schedules: List[Dict[str, Any]],
+    *,
+    extra_times: Optional[List[Any]] = None,
+    extra_days: Optional[List[int]] = None,
+) -> int:
+    """Pico de horários distintos em um mesmo dia da semana (1=segunda … 7=domingo).
+
+    Várias medicações no mesmo HH:MM contam como um único horário naquele dia.
+    """
+    extra_hhmm = []
+    for item in extra_times or []:
+        if hasattr(item, "strftime"):
+            extra_hhmm.append(item.strftime("%H:%M"))
+        else:
+            extra_hhmm.append(str(item))
+    extra_dayset = {int(d) for d in (extra_days or [])}
+    peak = 0
+    for day in range(1, 8):
+        times = set()
+        for sched in schedules:
+            days = {int(d) for d in _split_csv(sched.get("days_of_week"))}
+            if day in days:
+                times.update(_split_csv(sched.get("local_times")))
+        if extra_hhmm and day in extra_dayset:
+            times.update(extra_hhmm)
+        peak = max(peak, len(times))
+    return peak
+
+
+def combine_medication_contents(parts: List[str]) -> str:
+    """Lista estável das instruções já aprovadas, no mesmo campo ``conteudo`` do modelo."""
+    cleaned: List[str] = []
+    seen = set()
+    for part in parts:
+        text_value = " ".join(str(part or "").rstrip(". ").split())
+        if not text_value or text_value in seen:
+            continue
+        seen.add(text_value)
+        cleaned.append(text_value)
+    if not cleaned:
+        return ""
+    joined = "; ".join(cleaned)
+    if len(joined) <= GROUPED_MEDICATION_CONTENT_MAX:
+        return joined
+    kept: List[str] = []
+    for item in cleaned:
+        candidate = "; ".join(kept + [item])
+        remaining = len(cleaned) - len(kept) - 1
+        suffix = f"; e mais {remaining}" if remaining else ""
+        if len(candidate) + len(suffix) > GROUPED_MEDICATION_CONTENT_MAX:
+            break
+        kept.append(item)
+    leftover = len(cleaned) - len(kept)
+    if leftover:
+        return "; ".join(kept + [f"e mais {leftover}"]) if kept else cleaned[0][:GROUPED_MEDICATION_CONTENT_MAX]
+    return "; ".join(kept)
+
+
+def grouped_medication_dispatch_key(pref: str, occurrence: datetime, consent_id: str) -> str:
+    raw = f"MEDICATION_SLOT|{pref}|{iso(occurrence)}|{consent_id}"
+    return "wa1." + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def create_schedule(data: Dict[str, Any], actor: str, engine: Optional[Engine] = None) -> Dict[str, Any]:
     engine = require_schema(engine)
     settings = _settings()
@@ -1016,10 +1090,10 @@ def create_schedule(data: Dict[str, Any], actor: str, engine: Optional[Engine] =
                 {"pid": pref},
             )
         )
-        per_day = len(times) + sum(len(s["local_times"].split(",")) for s in active)
+        per_day = max_distinct_reminder_times_per_day(active, extra_times=times, extra_days=days)
         if per_day > int(settings.whatsapp_care_plan_max_per_patient_day):
             raise CareValidationError(
-                f"Limite conservador de {settings.whatsapp_care_plan_max_per_patient_day} lembretes/dia por paciente excedido."
+                f"Limite conservador de {settings.whatsapp_care_plan_max_per_patient_day} horários/dia por paciente excedido."
             )
         for sched in active:
             if sched["target_kind"] == kind and sched["target_id"] == target_id:
@@ -1452,6 +1526,32 @@ def _in_window(sched: Dict[str, Any], occ: datetime, start: time, end: time) -> 
     return start <= local <= end
 
 
+def _legacy_medication_dispatch_exists(conn, schedule_ids: List[str], occurrence: datetime, consent_id: str) -> bool:
+    """Evita segundo envio se a ocorrência já nasceu no modelo agenda×horário."""
+    if not schedule_ids:
+        return False
+    stamp = iso(occurrence)
+    for sid in schedule_ids:
+        row = conn.execute(
+            text(
+                "SELECT 1 FROM wa_care_dispatches WHERE dispatch_key=:k AND status NOT IN ('CANCELLED')"
+            ),
+            {"k": dispatch_key(sid, occurrence, consent_id)},
+        ).fetchone()
+        if row:
+            return True
+        row = conn.execute(
+            text(
+                "SELECT 1 FROM wa_care_dispatches WHERE schedule_id=:sid AND consent_id=:cid "
+                "AND scheduled_for=:at AND message_kind='MEDICATION_DOSE' AND status NOT IN ('CANCELLED')"
+            ),
+            {"sid": sid, "cid": consent_id, "at": stamp},
+        ).fetchone()
+        if row:
+            return True
+    return False
+
+
 def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta, patient_filter=None) -> None:
     settings = _settings()
     w_start, w_end = _window(settings)
@@ -1463,6 +1563,7 @@ def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta, pa
             "WHERE s.status='ACTIVE'"
         )
     scheds = _rows(conn.execute(text(query)))
+    medication_slots: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for sched in scheds:
         if patient_filter is not None and not patient_filter(_pid(sched)):
             continue
@@ -1490,6 +1591,24 @@ def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta, pa
                 continue
             if state != "done":
                 continue
+            if sched["target_kind"] == "MEDICATION":
+                for occ in occs:
+                    slot = (sched["patient_ref"], iso(occ) or "", consent["consent_id"])
+                    bucket = medication_slots.get(slot)
+                    if bucket is None:
+                        medication_slots[slot] = {
+                            "sched": sched,
+                            "selection": selection,
+                            "consent_id": consent["consent_id"],
+                            "occ": occ,
+                            "schedule_ids": [sched["schedule_id"]],
+                        }
+                    else:
+                        bucket["schedule_ids"].append(sched["schedule_id"])
+                        if sched["schedule_id"] < bucket["sched"]["schedule_id"]:
+                            bucket["sched"] = sched
+                            bucket["selection"] = selection
+                continue
             for occ in occs:
                 _insert_dispatch(
                     conn,
@@ -1501,6 +1620,49 @@ def _materialize(conn, now: datetime, grace: timedelta, lookahead: timedelta, pa
                     at=occ,
                     now=now,
                 )
+    for bucket in medication_slots.values():
+        if _legacy_medication_dispatch_exists(conn, bucket["schedule_ids"], bucket["occ"], bucket["consent_id"]):
+            continue
+        _insert_dispatch(
+            conn,
+            key=grouped_medication_dispatch_key(bucket["sched"]["patient_ref"], bucket["occ"], bucket["consent_id"]),
+            sched=bucket["sched"],
+            selection=bucket["selection"],
+            consent_id=bucket["consent_id"],
+            kind="MEDICATION_DOSE",
+            at=bucket["occ"],
+            now=now,
+        )
+
+
+def _medication_slot_payload(conn, sched: Dict[str, Any], occ: datetime, now: datetime) -> Tuple[Optional[str], Optional[str], List[str]]:
+    """Instruções elegíveis do mesmo paciente no mesmo horário, para um único ``conteudo``."""
+    rows = _rows(
+        conn.execute(
+            text(
+                "SELECT * FROM wa_care_schedules WHERE patient_ref=:pid AND status='ACTIVE' AND target_kind='MEDICATION'"
+            ),
+            {"pid": sched["patient_ref"]},
+        )
+    )
+    parts: List[str] = []
+    versions: List[str] = []
+    reasons: List[str] = []
+    for other in sorted(rows, key=lambda r: r["schedule_id"]):
+        if occ not in _occurrences(other, occ, occ):
+            continue
+        elig, _selection = _schedule_eligibility(conn, other, now)
+        if not elig.ok:
+            reasons.extend(elig.reasons)
+            continue
+        if elig.content:
+            parts.append(elig.content)
+            versions.append(elig.content_version or other["target_id"])
+    content = combine_medication_contents(parts)
+    if not content:
+        return None, None, reasons or ["nenhuma medicação elegível neste horário"]
+    version = "med-slot:" + hashlib.sha256("|".join(versions).encode("utf-8")).hexdigest()[:20]
+    return content, version, []
 
 
 def collect_due(
@@ -1534,11 +1696,16 @@ def collect_due(
         pending = _rows(conn.execute(text("SELECT * FROM wa_care_dispatches WHERE status='PENDING'")))
         priorities: Dict[str, Tuple[int, int]] = {}
         candidates = []
+        defer_hold = timedelta(minutes=DEFERRED_RETRY_MINUTES)
         for d in pending:
             if parse_ts(d["scheduled_for"]) > now + lookahead:
                 continue
             if patient_filter and not patient_filter(_pid(d)):
                 continue
+            if (d.get("status_reason") or "") == DEFERRED_SAME_RECIPIENT:
+                held_at = parse_ts(d.get("updated_at"))
+                if held_at and held_at + defer_hold > now:
+                    continue
             sel = _active_selection(conn, d["patient_ref"])
             priorities[d["dispatch_id"]] = (
                 0 if (sel and sel["priority"] == "POST_DISCHARGE") else 1,
@@ -1546,6 +1713,20 @@ def collect_due(
             )
             candidates.append(d)
         candidates.sort(key=lambda d: (priorities[d["dispatch_id"]], str(parse_ts(d["scheduled_for"])), d["dispatch_id"]))
+        merged: List[Dict[str, Any]] = []
+        seen_med_slots: Dict[Tuple[str, str, str], str] = {}
+        for d in candidates:
+            if d["message_kind"] == "MEDICATION_DOSE":
+                slot = (d["patient_ref"], d["consent_id"], str(d["scheduled_for"]))
+                primary = seen_med_slots.get(slot)
+                if primary:
+                    _cancel_open_dispatches(
+                        conn, "dispatch_id=:id", {"id": d["dispatch_id"]}, f"grouped_into:{primary}"
+                    )
+                    continue
+                seen_med_slots[slot] = d["dispatch_id"]
+            merged.append(d)
+        candidates = merged
         for d in candidates:
             if len(items) >= limit:
                 break
@@ -1553,17 +1734,30 @@ def collect_due(
             consent = _row(conn.execute(text("SELECT * FROM wa_care_consents WHERE consent_id=:id"), {"id": d["consent_id"]}))
             elig, selection = _schedule_eligibility(conn, sched, now)
             reasons = list(elig.reasons)
-            if not consent or consent["status"] != "GRANTED" or (elig.scope and elig.scope not in consent["content_scopes"].split(",")):
+            grouped_content = None
+            grouped_version = None
+            if d["message_kind"] == "MEDICATION_DOSE":
+                grouped_content, grouped_version, slot_reasons = _medication_slot_payload(
+                    conn, sched, parse_ts(d["scheduled_for"]), now
+                )
+                if grouped_content:
+                    reasons = []
+                else:
+                    reasons = slot_reasons or reasons
+            if not consent or consent["status"] != "GRANTED" or (
+                (elig.scope or ("MEDICATION" if d["message_kind"] == "MEDICATION_DOSE" else None))
+                and (elig.scope or "MEDICATION") not in consent["content_scopes"].split(",")
+            ):
                 reasons.append("consentimento não vigente")
             if reasons:
                 _cancel_open_dispatches(conn, "dispatch_id=:id", {"id": d["dispatch_id"]}, "revalidation_failed:" + "; ".join(reasons)[:400])
                 continue
             is_welcome = d["message_kind"] == "WELCOME"
-            kind = "WELCOME" if is_welcome else elig.message_kind
-            content = None if is_welcome else elig.content
+            kind = "WELCOME" if is_welcome else (elig.message_kind or d["message_kind"])
+            content = None if is_welcome else (grouped_content if d["message_kind"] == "MEDICATION_DOSE" else elig.content)
             event_when = None if is_welcome else elig.event_when
-            content_version = "welcome:v1" if is_welcome else elig.content_version
-            reply_options = [] if is_welcome else elig.reply_options
+            content_version = "welcome:v1" if is_welcome else (grouped_version or elig.content_version)
+            reply_options = [] if is_welcome else (elig.reply_options or REPLY_OPTIONS_MEDICATION)
             phone = _open(consent["recipient_phone_enc"], f"wa_care_consents.recipient_phone:{consent['consent_id']}")
             name = _open(consent["authorized_patient_name_enc"], f"wa_care_consents.authorized_name:{consent['consent_id']}")
             message = render_message(kind, consent["recipient_role"], content=content, name=name, event_when=event_when)
@@ -1707,7 +1901,24 @@ def report_status(
                         paused=False,
                     )
             elif status == "FAILED":
-                if POSITIVE_RANK.get(current, 99) < POSITIVE_RANK["DELIVERED"] or current == "UNCERTAIN":
+                if error_code == DEFERRED_SAME_RECIPIENT and current in {"PENDING", "CLAIMED"}:
+                    grace = timedelta(minutes=int(_settings().whatsapp_care_plan_grace_minutes))
+                    scheduled = parse_ts(d["scheduled_for"])
+                    attempts = int(d.get("attempts") or 0)
+                    expired = bool(scheduled and scheduled < utcnow() - grace)
+                    if expired or attempts >= DEFERRED_MAX_ATTEMPTS:
+                        new_status, applied = "FAILED", True
+                        review_id = _open_review(
+                            conn,
+                            patient_ref=d["patient_ref"], patient_id_enc=d["patient_id_enc"],
+                            reason="DELIVERY_FAILED",
+                            dispatch_id=dispatch_id,
+                            report_id=None,
+                            paused=False,
+                        )
+                    else:
+                        new_status, applied = "PENDING", True
+                elif POSITIVE_RANK.get(current, 99) < POSITIVE_RANK["DELIVERED"] or current == "UNCERTAIN":
                     new_status, applied = "FAILED", True
                     review_id = _open_review(
                         conn,
@@ -1725,7 +1936,10 @@ def report_status(
                 conn.execute(
                     text(
                         "UPDATE wa_care_dispatches SET status=:st, status_reason=:reason, "
-                        "provider_message_id=COALESCE(:pmid, provider_message_id), updated_at=:now WHERE dispatch_id=:id"
+                        "provider_message_id=COALESCE(:pmid, provider_message_id), "
+                        "claim_token=CASE WHEN :st='PENDING' THEN NULL ELSE claim_token END, "
+                        "lease_until=CASE WHEN :st='PENDING' THEN NULL ELSE lease_until END, "
+                        "updated_at=:now WHERE dispatch_id=:id"
                     ),
                     {"st": new_status, "reason": error_code, "pmid": provider_message_id, "now": iso(utcnow()), "id": dispatch_id},
                 )

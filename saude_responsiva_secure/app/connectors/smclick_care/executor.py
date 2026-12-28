@@ -13,6 +13,8 @@ Cloud Scheduler a cada 5 min (criado PAUSADO). Regras:
 - Aceite incerto (timeout, 5xx, resposta fora do formato): estado UNCERTAIN, nada é
   postado; o lease do Core expira e vira UNCERTAIN + item de revisão. Sem reenvio no escuro.
 - Não enviou por decisão do conector ou recusa explícita: posta FAILED com o motivo.
+- ``deferred_same_recipient``: não é falha definitiva; o Core devolve o envio a PENDING
+  e a próxima janela tenta de novo, sem duplicar o ``dispatch_id``.
 - Logs só com contagens e IDs opacos; nunca telefone, nome ou conteúdo.
 """
 
@@ -209,6 +211,16 @@ def _process_item(item, *, settings, core, smc, store, templates, now, bump) -> 
         # Dois envios em voo para o mesmo telefone tornariam a correlação ambígua.
         block = "deferred_same_recipient"
     if block:
+        if block == "deferred_same_recipient":
+            if store.reserve(**base, state=st.DEFERRED, error_code=block):
+                stamp = now.astimezone(now.tzinfo).strftime("%Y%m%dT%H%M%S")
+                _forward_status(
+                    store, core, did, status="FAILED",
+                    event_key=f"smcconn:{did}:deferred:{stamp}",
+                    error_code=block,
+                )
+            bump(f"blocked_{block}")
+            return
         if store.reserve(**base, state=st.BLOCKED, error_code=block):
             _forward_status(store, core, did, status="FAILED", event_key=f"smcconn:{did}:blocked", error_code=block)
         bump(f"blocked_{block}")

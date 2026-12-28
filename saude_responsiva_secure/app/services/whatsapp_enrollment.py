@@ -333,12 +333,14 @@ def sync_medications_from_enrollment(
                 "Ajuste a posologia ou informe horários manuais (HH:MM) para: " + names + ".",
                 [f"{m['name']}: {m['dosage']}" for m in needing_adjustment] or ["no_valid_schedules"],
             )
+        _assert_daily_slot_limit(patient_id, schedulable)
         try:
             _ensure_selection(patient_id, professional or actor_id)
         except Exception as exc:
             raise care.CareValidationError(
                 "Não é possível ativar os lembretes: o paciente precisa estar selecionado no canal WhatsApp."
             ) from exc
+        previous_status = plan.get("status")
         current_version = int(plan.get("plan_version") or 1)
         plan = care.upsert_plan(
             {
@@ -347,7 +349,7 @@ def sync_medications_from_enrollment(
                 "origin": PLAN_ORIGIN,
                 "status": "ACTIVE",
                 "responsible_professional_id": professional,
-                "plan_version": current_version if plan.get("status") == "ACTIVE" else current_version + 1,
+                "plan_version": current_version if previous_status == "ACTIVE" else current_version + 1,
                 "timezone": plan.get("timezone") or "America/Sao_Paulo",
             },
             actor_id,
@@ -376,14 +378,112 @@ def sync_medications_from_enrollment(
         pending_schedules = ready_payloads
         if needing_adjustment:
             out["medications_needing_adjustment"] = needing_adjustment
-    for payload in pending_schedules:
-        try:
-            out["schedules"].append(care.create_schedule(payload, actor_id))
-        except care.CareConflict:
-            out["schedules"].append({"target_id": payload["target_id"], "status": "ACTIVE", "replayed": True})
-        except care.CareValidationError as exc:
-            out["blocked_reasons"].append(str(exc))
+        created_ids: List[str] = []
+        failures: List[str] = []
+        for payload in pending_schedules:
+            try:
+                created = care.create_schedule(payload, actor_id)
+                out["schedules"].append(created)
+                if created.get("schedule_id"):
+                    created_ids.append(created["schedule_id"])
+            except care.CareConflict:
+                out["schedules"].append({"target_id": payload["target_id"], "status": "ACTIVE", "replayed": True})
+            except care.CareValidationError as exc:
+                failures.append(str(exc))
+        if failures or not out["schedules"]:
+            _rollback_activation(
+                plan_id=plan["care_plan_id"],
+                patient_id=patient_id,
+                actor=actor_id,
+                created_ids=created_ids,
+                previous_status=previous_status,
+                professional=professional,
+                timezone=plan.get("timezone") or "America/Sao_Paulo",
+                plan_version=int(plan.get("plan_version") or 1),
+            )
+            raise care.CareValidationError(
+                "Não é possível ativar os lembretes: a ativação não ficou completa. "
+                + (" ".join(failures) if failures else "Nenhuma agenda válida foi criada."),
+                failures or ["activation_incomplete"],
+            )
+        return out
     return out
+
+
+def _assert_daily_slot_limit(patient_id: str, schedulable: List[Dict[str, Any]]) -> None:
+    settings = care._settings()
+    limit = int(settings.whatsapp_care_plan_max_per_patient_day)
+    proposed = [
+        {
+            "local_times": ",".join(item.get("local_times") or []),
+            "days_of_week": ",".join(str(d) for d in (item.get("days_of_week") or [1, 2, 3, 4, 5, 6, 7])),
+        }
+        for item in schedulable
+    ]
+    pref = care.patient_ref(patient_id)
+    engine = care.require_schema()
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        active = care._rows(
+            conn.execute(
+                text(
+                    "SELECT local_times, days_of_week, care_plan_id FROM wa_care_schedules "
+                    "WHERE patient_ref=:pid AND status='ACTIVE'"
+                ),
+                {"pid": pref},
+            )
+        )
+    # Agendas do próprio plano ACS serão recriadas; não somar com a proposta.
+    plan_id = plan_id_for(patient_id)
+    others = [row for row in active if row.get("care_plan_id") != plan_id]
+    peak = 0
+    for day in range(1, 8):
+        times = set()
+        for row in others + proposed:
+            days = {int(d) for d in str(row.get("days_of_week") or "").split(",") if d}
+            if day in days:
+                times.update(t for t in str(row.get("local_times") or "").split(",") if t)
+        peak = max(peak, len(times))
+    if peak > limit:
+        raise care.CareValidationError(
+            f"Não é possível ativar os lembretes: o limite conservador de {limit} horários/dia por paciente seria excedido.",
+            ["daily_reminder_limit"],
+        )
+
+
+def _rollback_activation(
+    *,
+    plan_id: str,
+    patient_id: str,
+    actor: str,
+    created_ids: List[str],
+    previous_status: Optional[str],
+    professional: Optional[str],
+    timezone: str,
+    plan_version: int,
+) -> None:
+    for schedule_id in created_ids:
+        try:
+            care.set_schedule_status(schedule_id, "CANCELLED", actor)
+        except Exception:
+            logger.warning("Falha ao cancelar agenda parcial %s", schedule_id)
+    if previous_status != "ACTIVE":
+        try:
+            care.upsert_plan(
+                {
+                    "care_plan_id": plan_id,
+                    "patient_id": patient_id,
+                    "origin": PLAN_ORIGIN,
+                    "status": "DRAFT",
+                    "responsible_professional_id": professional or actor,
+                    "plan_version": plan_version,
+                    "timezone": timezone,
+                },
+                actor,
+            )
+        except Exception:
+            logger.warning("Falha ao devolver plano %s para DRAFT após ativação incompleta", plan_id)
 
 
 def after_acs_write(patient: Mapping[str, Any], data: Mapping[str, Any], actor: str) -> None:
@@ -427,6 +527,17 @@ def after_acs_write(patient: Mapping[str, Any], data: Mapping[str, Any], actor: 
 def _refresh_active_schedules(patient: Mapping[str, Any], *, actor: str, reconciled_by: str) -> Dict[str, Any]:
     """Recria agendas de um plano já ativo depois de mudança de medicação/horário."""
     patient_id = str(patient.get("patient_id") or "")
+    preview_schedulable = []
+    for item in patient.get("medications") or []:
+        if not isinstance(item, Mapping) or item.get("as_needed"):
+            continue
+        times = reminder_times_for(item)
+        if times:
+            preview_schedulable.append(
+                {"local_times": times, "days_of_week": item.get("days_of_week") or [1, 2, 3, 4, 5, 6, 7]}
+            )
+    if preview_schedulable:
+        _assert_daily_slot_limit(patient_id, preview_schedulable)
     plan_id = plan_id_for(patient_id)
     engine = care.require_schema()
     from sqlalchemy import text
@@ -523,6 +634,20 @@ def overview(patient: Mapping[str, Any]) -> Dict[str, Any]:
     if any(m["times_source"] == "unrecognized" and not m["as_needed"] for m in enrollment_meds):
         blocked.append("medication_times_unrecognized")
     schedulable = [m for m in enrollment_meds if m.get("schedulable")]
+    if schedulable:
+        try:
+            proposed = [
+                {
+                    "local_times": ",".join(m.get("times") or []),
+                    "days_of_week": ",".join(str(d) for d in (m.get("days_of_week") or [1, 2, 3, 4, 5, 6, 7])),
+                }
+                for m in schedulable
+            ]
+            peak = care.max_distinct_reminder_times_per_day(proposed)
+            if peak > int(care._settings().whatsapp_care_plan_max_per_patient_day):
+                blocked.append("daily_reminder_limit")
+        except Exception:
+            pass
     return {
         "ok": True,
         "patient_id": patient_id,
@@ -546,6 +671,7 @@ def overview(patient: Mapping[str, Any]) -> Dict[str, Any]:
             and bool(granted_consents)
             and bool(patient_phone or caregiver_phone)
             and bool(schedulable)
+            and "daily_reminder_limit" not in blocked
         ),
         "activation_requires": "nurse_or_physician_reconciliation",
         "blocked_reasons": blocked,

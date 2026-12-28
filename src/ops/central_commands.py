@@ -923,10 +923,15 @@ def _create_appointment_schedule(conn, care, plan: Dict[str, Any], item_id: str,
     valid_from = max(now, datetime.combine(local_day_before, time(0, 0), tzinfo=tz).astimezone(timezone.utc))
     if valid_from >= at:
         return "APPOINTMENT_TOO_SOON"
-    active = conn.execute(
-        text("SELECT local_times FROM wa_care_schedules WHERE patient_ref=:pid AND status='ACTIVE'"), {"pid": plan["patient_ref"]}
+    active_rows = conn.execute(
+        text("SELECT local_times, days_of_week FROM wa_care_schedules WHERE patient_ref=:pid AND status='ACTIVE'"),
+        {"pid": plan["patient_ref"]},
     ).mappings().fetchall()
-    per_day = len(times) + sum(len((s["local_times"] or "").split(",")) for s in active)
+    per_day = care.max_distinct_reminder_times_per_day(
+        [dict(s) for s in active_rows],
+        extra_times=times,
+        extra_days=[1, 2, 3, 4, 5, 6, 7],
+    )
     if per_day > int(settings.whatsapp_care_plan_max_per_patient_day):
         return "DAILY_LIMIT"
     sid = care.new_id("sch")

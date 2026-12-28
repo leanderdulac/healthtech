@@ -33,6 +33,30 @@ def linked_device_ids(patient_id: str) -> List[str]:
     return out
 
 
+def linked_device_id(patient_id: str) -> Optional[str]:
+    """MAC/device_id do vínculo mais recente do paciente, ou None."""
+    wanted = normalize_patient_id(patient_id)
+    if not wanted:
+        return None
+    try:
+        rows = list_overrides()
+    except Exception:
+        return None
+    best_id = None
+    best_stamp = ""
+    for row in rows:
+        if normalize_patient_id(row.get("patient_id")) != wanted:
+            continue
+        device_id = normalize_device_id(row.get("device_id"))
+        if not device_id:
+            continue
+        stamp = str(row.get("updated_at") or row.get("created_at") or "")
+        if best_id is None or stamp >= best_stamp:
+            best_id = device_id
+            best_stamp = stamp
+    return best_id
+
+
 def frame_stamp(frame: Mapping[str, Any]) -> str:
     return str(
         frame.get("measured_at")

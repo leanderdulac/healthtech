@@ -5,6 +5,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/). O projeto se
 ## [Unreleased]
 
 ### Added
+- **Lembretes WhatsApp agrupados por horário** — várias medicações no mesmo HH:MM viram uma mensagem (`conteudo` lista as instruções no modelo já aprovado); o limite diário conta horários distintos, não medicação × horário; ativação ACS de paciente polimedicado é atômica.
+- **Conector SM Click** — `deferred_same_recipient` adia e retenta em vez de marcar `FAILED` definitivo.
+- **Detalhe do paciente** — `GET /api/v1/acs/patients/{id}` e `GET /api/v1/patients/{id}` devolvem `linked_device_id` e `risk_input`.
 - **Posologia, ativação WhatsApp, telefone BR e edição Hígia** — parser reconhece `1cp ao dia`, `1pc ao dia`, `1cp de 12h em 12h` e intervalos `8/8h`/`6/6h`; ativação com 0 agendas ou sem consentimento responde 422; telefone com `0` no DDD ou 12 dígitos deixa de descartar o consentimento do paciente; `GET`/`PATCH /api/v1/acs/patients/{id}` aceitam `care_plan:write`; comando `SET_MEDICATION_REMINDER_TIMES`.
 - **Vínculo operacional do relógio e lembretes WhatsApp do cadastro ACS** — lista de devices sem PII, bind/unbind no prontuário, `/latest` pelo `device_id` vinculado, opt-in WhatsApp no ACS e ativação com conciliação da enfermagem. Contrato: `docs/contracts/ACS_DEVICE_LINK_AND_WHATSAPP_REMINDERS.md`. Migração `020_acs_whatsapp_reminders_opt_in.sql`.
 - **Governança clínica da IA (18/12/2026)** — override humano obrigatório ao descartar, sobrescrever ou encerrar alerta (`override_reason` + `actor_role`, migração 017 `ops_alert_overrides`); scorecard agregado por município/UBS (`GET /api/v1/scorecard`, `GET /api/v1/ops/scorecard`, aba no painel) sem PII; documento `docs/GOVERNANCA_CLINICA_IA.md`.

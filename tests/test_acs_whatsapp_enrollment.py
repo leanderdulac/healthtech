@@ -389,3 +389,44 @@ def test_nurse_can_patch_acs_patient_and_set_manual_times(wa_acs_env):
     )
     assert activated.status_code == 200, activated.text
     assert activated.json()["result"]["schedules"][0]["local_times"] == ["10:00"]
+
+
+def test_polymedicated_eight_meds_activate_with_two_daily_slots(wa_acs_env):
+    full, engine, acs = wa_acs_env
+    medications = (
+        [{"name": f"Remedio A{i}", "dosage": "1cp ao dia", "times": ["08:00"]} for i in range(1, 6)]
+        + [{"name": f"Remedio B{i}", "dosage": "1cp à noite", "times": ["20:00"]} for i in range(1, 4)]
+    )
+    created = acs.post(
+        "/api/v1/acs/patients",
+        json={
+            "display_name": "Paciente Ficticio Polimedicado",
+            "phone": "31988881032",
+            "medications": medications,
+            "whatsapp_reminders_opt_in": {"granted": True, "recipient_role": "PATIENT"},
+            **TERR,
+        },
+        headers=_h(idem="WA-POLY-0001"),
+    )
+    assert created.status_code == 201, created.text
+    pid = created.json()["patient_id"]
+    overview = full.get(f"/api/v1/patients/{pid}/whatsapp", headers=WRITE).json()
+    assert overview["can_activate"] is True
+    assert "daily_reminder_limit" not in overview["blocked_reasons"]
+    assert len(overview["enrollment_medications"]) == 8
+    activated = full.post(
+        f"/api/v1/patients/{pid}/whatsapp/commands",
+        headers=WRITE,
+        json={"command": "ACTIVATE_MEDICATION_REMINDERS_FROM_ENROLLMENT", "reconciled_by": "PROF-SINT-ENF01"},
+    )
+    assert activated.status_code == 200, activated.text
+    result = activated.json()["result"]
+    assert result["plan"]["status"] == "ACTIVE"
+    assert len(result["schedules"]) == 8
+    assert result.get("blocked_reasons") == []
+    with engine.connect() as conn:
+        n = conn.execute(text("SELECT COUNT(*) FROM wa_care_schedules WHERE status='ACTIVE'")).scalar()
+    assert int(n) == 8
+    overview = activated.json()["overview"]
+    assert overview["acs_plan"]["status"] == "ACTIVE"
+    assert overview["can_activate"] is True
