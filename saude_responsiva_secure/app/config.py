@@ -51,6 +51,11 @@ class Settings(BaseSettings):
     rate_limit_ingest: str = "180/minute"
     rate_limit_batch: str = "30/minute"
     rate_limit_admin: str = "10/minute"
+    # Resgate de código de vínculo: por IP, porque o App Paciente compartilha a chave de ingestão.
+    rate_limit_link_code_redeem: str = "20/minute"
+    # Cloud Run / proxy: só confiar em X-Forwarded-For atrás de proxy confiável.
+    link_code_redeem_trust_forwarded_for: bool = True
+    link_code_redeem_trusted_proxy_hops: int = 1
 
     # Telemetria em memória (fallback só sem DATABASE_URL)
     history_max_per_patient: int = 100
@@ -105,6 +110,15 @@ class Settings(BaseSettings):
     def normalize_wa_mode(cls, v: str) -> str:
         mode = (v or "pull").strip().lower()
         return mode if mode in {"pull", "push"} else "pull"
+
+    @field_validator("link_code_redeem_trusted_proxy_hops")
+    @classmethod
+    def clamp_proxy_hops(cls, v: int) -> int:
+        try:
+            hops = int(v)
+        except (TypeError, ValueError):
+            return 1
+        return max(1, min(hops, 5))
 
     @property
     def is_production(self) -> bool:

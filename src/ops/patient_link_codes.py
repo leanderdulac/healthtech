@@ -4,6 +4,8 @@ O código em claro só existe na resposta de geração. A tabela guarda SHA-256
 do código normalizado. Logs e erros não incluem o código, o hash nem PII.
 Postgres quando há engine; memória nos testes sem banco.
 SQLite de teste cria a tabela se faltar. Postgres não é migrado no boot.
+Gerar um código novo expira os pendentes anteriores do mesmo paciente
+(expires_at da migração 022; sem coluna nova).
 """
 
 from __future__ import annotations
@@ -78,6 +80,18 @@ def format_link_code(normalized: str) -> str:
 
 def qr_payload_for(normalized: str) -> str:
     return f"{QR_PREFIX}{normalized}"
+
+
+def share_message_for(normalized: str, expires_at: datetime) -> str:
+    """Instrução curta para o ACS/Hígia encaminhar. Sem PII do paciente."""
+    code = format_link_code(normalized)
+    deep = qr_payload_for(normalized)
+    until = expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    return (
+        f"Abra o app Next2U e informe o código {code} "
+        f"ou o link {deep} para vincular o relógio. "
+        f"Válido até {until}."
+    )
 
 
 def validate_link_device_id(device_id: Optional[str]) -> Optional[str]:
@@ -233,9 +247,12 @@ def _new_code() -> str:
 
 
 def _public_generation(normalized: str, patient_id: str, expires_at: datetime) -> Dict[str, Any]:
+    deep_link = qr_payload_for(normalized)
     return {
         "code": format_link_code(normalized),
-        "qr_payload": qr_payload_for(normalized),
+        "qr_payload": deep_link,
+        "deep_link": deep_link,
+        "share_message": share_message_for(normalized, expires_at),
         "expires_at": expires_at.astimezone(UTC).isoformat(),
         "patient_id": patient_id,
     }
@@ -255,6 +272,72 @@ def _ensure_schema_on_conn(conn) -> None:
         return
     if not inspect(conn).has_table("patient_link_codes"):
         raise LinkCodeError(503, "LINK_CODE_STORE_UNAVAILABLE")
+
+
+def _expire_pending_on_conn(conn, patient_id: str, now: datetime) -> None:
+    """Invalida códigos pendentes do paciente usando expires_at (schema 022)."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+
+    stamp: Any = now if _conn_dialect(conn) != "sqlite" else _iso(now)
+    try:
+        conn.execute(
+            text(
+                "UPDATE patient_link_codes SET expires_at = :now "
+                "WHERE patient_id = :pid AND used_at IS NULL AND expires_at > :now"
+            ),
+            {"now": stamp, "pid": patient_id},
+        )
+    except SQLAlchemyError as exc:
+        logger.warning("Link codes: falha ao invalidar anteriores (%s)", type(exc).__name__)
+        raise LinkCodeError(503, "LINK_CODE_STORE_UNAVAILABLE") from exc
+
+
+def _expire_pending_memory(patient_id: str, now: datetime) -> None:
+    for row in _memory.values():
+        if str(row.get("patient_id") or "") != patient_id:
+            continue
+        if row.get("used_at") not in (None, ""):
+            continue
+        exp = _parse_dt(row.get("expires_at"))
+        if exp is None or exp > now:
+            row["expires_at"] = now
+
+
+def _new_row(
+    *,
+    normalized: str,
+    patient_id: str,
+    expires: datetime,
+    actor: Optional[str],
+    now: datetime,
+) -> Dict[str, Any]:
+    return {
+        "code_hash": hash_link_code(normalized),
+        "patient_id": patient_id,
+        "expires_at": expires,
+        "used_at": None,
+        "used_device_id": None,
+        "created_by": actor,
+        "created_at": now,
+    }
+
+
+def _insert_generated(pid: str, actor: Optional[str], expires: datetime, now: datetime, conn) -> Dict[str, Any]:
+    last_error: Optional[LinkCodeError] = None
+    for _ in range(8):
+        normalized = _new_code()
+        row = _new_row(normalized=normalized, patient_id=pid, expires=expires, actor=actor, now=now)
+        try:
+            _insert_row(row, conn=conn)
+        except LinkCodeError as exc:
+            if exc.code == "LINK_CODE_COLLISION":
+                last_error = exc
+                continue
+            raise
+        logger.info("Link code gerado")
+        return _public_generation(normalized, pid, expires)
+    raise last_error or LinkCodeError(503, "LINK_CODE_STORE_UNAVAILABLE")
 
 
 def _insert_row(row: Dict[str, Any], conn=None) -> None:
@@ -340,28 +423,36 @@ def generate_link_code(
         actor = actor[:20] + "***"
     now = _now()
     expires = now + timedelta(hours=hours)
-    last_error: Optional[LinkCodeError] = None
-    for _ in range(8):
-        normalized = _new_code()
-        row = {
-            "code_hash": hash_link_code(normalized),
-            "patient_id": pid,
-            "expires_at": expires,
-            "used_at": None,
-            "used_device_id": None,
-            "created_by": actor,
-            "created_at": now,
-        }
+    if conn is not None:
+        _expire_pending_on_conn(conn, pid, now)
+        return _insert_generated(pid, actor, expires, now, conn)
+    if _use_durable():
+        from sqlalchemy.exc import SQLAlchemyError
+
+        engine = _engine()
         try:
-            _insert_row(row, conn=conn)
-        except LinkCodeError as exc:
-            if exc.code == "LINK_CODE_COLLISION":
-                last_error = exc
-                continue
+            with engine.begin() as active:
+                _ensure_schema_on_conn(active)
+                _expire_pending_on_conn(active, pid, now)
+                return _insert_generated(pid, actor, expires, now, active)
+        except LinkCodeError:
             raise
-        logger.info("Link code gerado")
-        return _public_generation(normalized, pid, expires)
-    raise last_error or LinkCodeError(503, "LINK_CODE_STORE_UNAVAILABLE")
+        except SQLAlchemyError as exc:
+            logger.warning("Link codes: falha ao gerar (%s)", type(exc).__name__)
+            raise LinkCodeError(503, "LINK_CODE_STORE_UNAVAILABLE") from exc
+    with _memory_lock:
+        _expire_pending_memory(pid, now)
+        last_error: Optional[LinkCodeError] = None
+        for _ in range(8):
+            normalized = _new_code()
+            row = _new_row(normalized=normalized, patient_id=pid, expires=expires, actor=actor, now=now)
+            if row["code_hash"] in _memory:
+                last_error = LinkCodeError(409, "LINK_CODE_COLLISION")
+                continue
+            _memory[row["code_hash"]] = dict(row)
+            logger.info("Link code gerado")
+            return _public_generation(normalized, pid, expires)
+        raise last_error or LinkCodeError(503, "LINK_CODE_STORE_UNAVAILABLE")
 
 
 def _row_from_mapping(mapping: Dict[str, Any]) -> Dict[str, Any]:

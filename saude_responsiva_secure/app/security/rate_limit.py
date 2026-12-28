@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections import defaultdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -12,7 +13,58 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.config import get_settings
+from app.config import Settings, get_settings
+
+LINK_CODE_REDEEM_PATH = "/api/v1/wearables/link-codes/redeem"
+
+
+def parse_rate_limit_ip(value: Optional[str]) -> Optional[str]:
+    """Aceita IPv4/IPv6; recusa lixo e cabeçalho forjado sem endereço válido."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text.startswith("[") and "]" in text:
+        text = text[1 : text.index("]")]
+    try:
+        return str(ipaddress.ip_address(text))
+    except ValueError:
+        if text.count(":") == 1:
+            host, _, _port = text.partition(":")
+            try:
+                return str(ipaddress.ip_address(host))
+            except ValueError:
+                return None
+        return None
+
+
+def client_ip_for_request(request: Request, settings: Optional[Settings] = None) -> str:
+    """IP do cliente para o resgate de código.
+
+    Atrás do Cloud Run o peer imediato é o proxy. Com
+    ``link_code_redeem_trust_forwarded_for``, usa o salto à direita de
+    ``X-Forwarded-For`` (o endereço que o proxy confiável observou), não o
+    primeiro valor — o cliente pode prefixar IPs falsos. Sem cabeçalho válido,
+    cai no IP remoto.
+    """
+    settings = settings or get_settings()
+    remote = "unknown"
+    if request.client and request.client.host:
+        remote = parse_rate_limit_ip(request.client.host) or request.client.host
+    if not settings.link_code_redeem_trust_forwarded_for:
+        return remote
+    raw = request.headers.get("x-forwarded-for") or ""
+    hops: List[str] = []
+    for part in raw.split(","):
+        parsed = parse_rate_limit_ip(part)
+        if parsed:
+            hops.append(parsed)
+    if not hops:
+        return remote
+    trusted = settings.link_code_redeem_trusted_proxy_hops
+    idx = len(hops) - trusted
+    if idx < 0:
+        idx = 0
+    return hops[idx]
 
 
 def _rate_limit_key(request: Request) -> str:
@@ -20,12 +72,15 @@ def _rate_limit_key(request: Request) -> str:
 
     Ingestão de wearables usa IP: centenas de apps compartilham a mesma
     INGEST_API_KEY e não podem cair no mesmo bucket global.
+    O resgate de código de vínculo também usa IP, pelo mesmo motivo.
     """
     path = request.url.path
     if path.startswith("/api/v1/wearables/ingest") or path.startswith(
         "/api/v1/wearables/batch-ingest"
     ):
         return f"ip:{get_remote_address(request)}"
+    if path.rstrip("/") == LINK_CODE_REDEEM_PATH:
+        return f"ip:{client_ip_for_request(request)}"
     api_key = request.headers.get("X-API-Key")
     if api_key:
         return f"key:{api_key[:16]}"
@@ -59,6 +114,8 @@ def _limit_for_path(path: str) -> str:
         return settings.rate_limit_ingest
     if path.startswith("/api/v1/admin") or path.startswith("/api/reindex"):
         return settings.rate_limit_admin
+    if path.rstrip("/") == LINK_CODE_REDEEM_PATH:
+        return settings.rate_limit_link_code_redeem
     return settings.rate_limit_default
 
 
@@ -113,14 +170,27 @@ class PathRateLimitMiddleware(BaseHTTPMiddleware):
         allowed, remaining, retry_after = _counter.hit(key, max_requests, window)
 
         if not allowed:
+            redeem = path.rstrip("/") == LINK_CODE_REDEEM_PATH
             return JSONResponse(
                 status_code=429,
                 content={
                     "detail": (
-                        "Limite de requisições excedido. "
-                        "Por favor, aguarde antes de tentar novamente."
+                        {
+                            "error_code": "LINK_CODE_REDEEM_RATE_LIMITED",
+                            "message": (
+                                "Muitas tentativas de vínculo a partir deste endereço. "
+                                "Aguarde e tente de novo."
+                            ),
+                        }
+                        if redeem
+                        else (
+                            "Limite de requisições excedido. "
+                            "Por favor, aguarde antes de tentar novamente."
+                        )
                     ),
-                    "error_code": "RATE_LIMIT_EXCEEDED",
+                    "error_code": (
+                        "LINK_CODE_REDEEM_RATE_LIMITED" if redeem else "RATE_LIMIT_EXCEEDED"
+                    ),
                     "retry_after_seconds": retry_after,
                 },
                 headers={
