@@ -22,7 +22,8 @@ com a mesma chave que o SM Click usaria, `next2u-smclick-care-plan-key`). Testes
    - recusa explícita (4xx / `status:false`) → `FAILED` no Core; timeout/5xx/429 → **UNCERTAIN, sem reenvio e sem post**
      (o Core vira UNCERTAIN quando o lease vence e abre revisão humana);
    - bloqueios locais → `FAILED` com motivo: lease prestes a vencer,
-     modelo não aprovado, telefone inválido, ou já há envio sem confirmação para o mesmo telefone (evita ambiguidade).
+     modelo não aprovado ou telefone inválido;
+   - `deferred_same_recipient` (já há envio sem confirmação para o mesmo telefone): estado local `DEFERRED`, o Core devolve o dispatch a `PENDING` e a próxima janela tenta de novo, até o limite de tentativas ou o fim da graça. Não abre revisão de entrega falha.
 2. **Receptor de webhook** (`... serve`, serviço Cloud Run próprio, `POST /smclick/webhook/{token}`):
    - token de 64 hex no caminho (HMAC do `SMCLICK_WEBHOOK_SECRET`), erro → 404; limite 300 req/min; corpo ≤ 256 KB;
    - **desligado (`SMCLICK_CONNECTOR_ENABLED=false`): responde 200 `DISABLED_DROPPED` sem ler o corpo, sem banco, sem Core e sem log de conteúdo** (o evento é descartado);

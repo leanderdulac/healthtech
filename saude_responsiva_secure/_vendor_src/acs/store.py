@@ -576,7 +576,7 @@ def get_patient(principal: AcsPrincipal, patient_id: str) -> dict[str, Any]:
         raise AcsError(404, "ACS_PATIENT_NOT_FOUND")
     patient = _patient_from_row(row)
     with _engine().connect() as conn:
-        _attach_risk(conn, [patient])
+        _attach_detail_reads(conn, patient)
     return patient
 
 
@@ -682,8 +682,8 @@ def create_patient(conn, principal: AcsPrincipal, data: Mapping[str, Any]) -> di
     patient = _patient_from_row(row)
     if data.get("risk_input") is not None:
         _record_risk_assessment(conn, principal, patient, data["risk_input"])
-    _attach_risk(conn, [patient])
     _attach_device_link(patient, principal, data.get("device_id"))
+    _attach_detail_reads(conn, patient)
     return patient
 
 
@@ -725,8 +725,8 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
         raise AcsError(400, "ACS_EMPTY_PATCH")
     if not values and not risk_only and device_requested:
         patient = _patient_from_row(current)
-        _attach_risk(conn, [patient])
         _attach_device_link(patient, principal, changes.get("device_id"))
+        _attach_detail_reads(conn, patient)
         return patient
     where, params = _territory_where(principal)
     sets = ", ".join(f"{c} = :{c}" for c in values)
@@ -746,11 +746,11 @@ def update_patient(conn, principal: AcsPrincipal, patient_id: str, expected_vers
     patient = _patient_from_row(dict(row._mapping))
     if changes.get("risk_input") is not None:
         _record_risk_assessment(conn, principal, patient, changes["risk_input"])
-    _attach_risk(conn, [patient])
     if "device_id" in changes:
         _attach_device_link(patient, principal, changes.get("device_id"))
     else:
         patient["device_link"] = None
+    _attach_detail_reads(conn, patient)
     return patient
 
 
@@ -947,6 +947,45 @@ def _attach_risk(conn, patients: list[dict[str, Any]]) -> list[dict[str, Any]]:
         raw = _open(found[1], f"acs_patient_risk.assessment:{found[0]}")
         p["risk_assessment"] = json.loads(raw) if isinstance(raw, str) else raw
     return patients
+
+
+def _attach_detail_reads(conn, patient: dict[str, Any]) -> dict[str, Any]:
+    _attach_risk(conn, [patient])
+    _attach_risk_input(conn, patient)
+    _attach_linked_device(patient)
+    return patient
+
+
+def _attach_risk_input(conn, patient: dict[str, Any]) -> dict[str, Any]:
+    """Últimos 17 fatos da Etapa 5; null se não houver avaliação ou sem a 019."""
+    from sqlalchemy import text
+
+    patient["risk_input"] = None
+    if not patient.get("patient_id") or not _risk_table_exists(conn):
+        return patient
+    row = conn.execute(
+        text(
+            "SELECT assessment_id, risk_input FROM acs_patient_risk_assessments "
+            "WHERE patient_id = :pid ORDER BY evaluated_at DESC, registry_version DESC LIMIT 1"
+        ),
+        {"pid": patient["patient_id"]},
+    ).fetchone()
+    if row is None:
+        return patient
+    raw = _open(row[1], f"acs_patient_risk.risk_input:{row[0]}")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return patient
+    patient["risk_input"] = parsed if isinstance(parsed, dict) else None
+    return patient
+
+
+def _attach_linked_device(patient: dict[str, Any]) -> dict[str, Any]:
+    from src.ops.device_link_reads import linked_device_id
+
+    patient["linked_device_id"] = linked_device_id(str(patient.get("patient_id") or ""))
+    return patient
 
 
 # ------------------------------------------------------------------ agenda e visitas

@@ -150,7 +150,8 @@ O helper de posologia reconhece, entre outros, `1cp ao dia`, `1pc ao dia`, `1 co
 
 Auth: `X-API-Key` com `care_plan:write` ou `admin` (o mesmo da Hígia), **ou** Bearer ACS.
 
-- `GET /api/v1/acs/patients/{patient_id}` — detalhe + `ETag: "{registry_version}"`
+- `GET /api/v1/acs/patients/{patient_id}` — detalhe + `ETag: "{registry_version}"`. Inclui `linked_device_id` (MAC/device_id do vínculo mais recente, ou `null`) e `risk_input` (os 17 fatos da última avaliação da Etapa 5, ou `null`). A lista `GET /api/v1/acs/patients` não ganha esses campos.
+- `GET /api/v1/patients/{patient_id}` — o mesmo `linked_device_id` e `risk_input`, além de `risk_assessment`.
 - `PATCH /api/v1/acs/patients/{patient_id}` — `If-Match` e `Idempotency-Key` obrigatórios. Aceita dados pessoais, telefone, `whatsapp_reminders_opt_in`, cuidador, `medications` (incluindo `times`), `device_id` e `risk_input` (recalcula `next2u-hospitalization-risk-v1`).
 
 Telefone: 10/11 dígitos, `0` no DDD, 12 dígitos com `0` à esquerda, ou prefixo `55`/`+55`. Número preenchido e inválido responde 422 com `Telefone inválido...`. Opt-in `PATIENT`/`BOTH` sem telefone válido do paciente responde 422 em vez de gravar só o cuidador.

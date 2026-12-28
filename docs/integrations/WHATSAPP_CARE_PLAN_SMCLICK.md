@@ -59,7 +59,7 @@ WHATSAPP_CARE_PLAN_MIGRATION_CONFIRM=yes DATABASE_URL=... python scripts/apply_w
 | `wa_care_selections` | paciente selecionado na Web, prioridade POST_DISCHARGE/STANDARD, episódio de alta |
 | `wa_care_consents` | opt-in por paciente × canal × destinatário (PACIENTE/CUIDADOR), telefone cifrado + índice cego, escopos CARE_PLAN/MEDICATION, evidência, quem verificou a identidade e como |
 | `wa_care_schedules` | horários locais definidos pela equipe (HH:MM), dias, fuso, vigência; ACTIVE/PAUSED/CANCELLED/NEEDS_REVIEW |
-| `wa_care_dispatches` | log de envios; `dispatch_key` UNIQUE = agenda + horário UTC + destinatário |
+| `wa_care_dispatches` | log de envios; `dispatch_key` UNIQUE. Lembrete de medicação: paciente + horário UTC + destinatário (várias medicações no mesmo horário entram numa mensagem). Demais tipos: agenda + horário UTC + destinatário |
 | `wa_care_dispatch_events` | recibos do provedor; `provider_event_id` UNIQUE |
 | `wa_care_reports` | relatos com códigos fechados, sem texto livre; `identity_verified` sempre falso |
 | `wa_care_review_items` | fila da enfermeira; só `care_plan:write` resolve |

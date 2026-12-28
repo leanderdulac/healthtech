@@ -251,6 +251,26 @@ def test_second_item_same_phone_is_deferred(env):
     out = run(env)
     assert out["counts"] == {"accepted": 1, "blocked_deferred_same_recipient": 1}
     assert env["core"].statuses[0]["dispatch_id"] == "wad_2"
+    assert env["core"].statuses[0]["error_code"] == "deferred_same_recipient"
+    stored = env["store"].get_dispatch("wad_2")
+    assert stored["state"] == st.DEFERRED
+    assert env["store"].known("wad_2", "wa1.wad_2") is False
+
+
+def test_deferred_same_recipient_retries_after_bind_window(env):
+    env["core"].items = [make_item("wad_1"), make_item("wad_2", "CARE_ITEM")]
+    run(env)
+    assert len(env["smc"].sent) == 1
+    env["store"].set_state("wad_1", st.BOUND)
+    env["core"].items = [make_item("wad_2", "CARE_ITEM")]
+    env["core"].statuses.clear()
+    later = NOW + timedelta(minutes=16)
+    env["core"].items[0]["lease_until"] = (later + timedelta(minutes=10)).isoformat()
+    out = run(env, now=later)
+    assert out["counts"].get("accepted") == 1
+    assert len(env["smc"].sent) == 2
+    assert env["store"].get_dispatch("wad_2")["state"] == st.ACCEPTED
+    assert env["core"].statuses == []
 
 
 def test_core_gate_closed_stops(env):

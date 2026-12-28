@@ -149,7 +149,11 @@ def suggest_times_from_dosage(dosage: Optional[str]) -> List[str]:
         if token:
             clocks.append(token)
     if clocks:
-        return times_in_window(clocks)
+        in_window = times_in_window(clocks)
+        if in_window:
+            return in_window
+        # Horário explícito fora da janela (ex.: 21h): cai na regra de período
+        # (noite → 20:00) quando a posologia também cita o período.
 
     if re.search(r"\b(noite|a noite|ao deitar|antes de dormir)\b", text):
         found.append("20:00")

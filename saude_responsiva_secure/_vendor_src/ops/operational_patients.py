@@ -920,6 +920,8 @@ def get_patient(patient_id: str) -> Optional[Dict[str, Any]]:
         if with_opt:
             patient["whatsapp_reminders_opt_in"] = _open_opt_in(mapping.get("whatsapp_reminders_opt_in"))
         patient["risk_assessment"] = _latest_risk_assessment(engine, patient_id)
+        patient["risk_input"] = _latest_risk_input(engine, patient_id)
+        patient["linked_device_id"] = _linked_device_id(patient_id)
         return patient
     except OperationalDbUnavailable:
         raise
@@ -956,3 +958,42 @@ def _latest_risk_assessment(engine, patient_id: str) -> Optional[Dict[str, Any]]
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def _latest_risk_input(engine, patient_id: str) -> Optional[Dict[str, Any]]:
+    """Fatos da última avaliação (17 campos). None se não houver ou sem a tabela."""
+    from sqlalchemy import inspect, text
+
+    try:
+        with engine.connect() as conn:
+            if not inspect(conn).has_table("acs_patient_risk_assessments"):
+                return None
+            row = conn.execute(
+                text(
+                    "SELECT assessment_id, risk_input FROM acs_patient_risk_assessments WHERE patient_id = :pid "
+                    "ORDER BY evaluated_at DESC, registry_version DESC LIMIT 1"
+                ),
+                {"pid": patient_id},
+            ).fetchone()
+    except OperationalDbUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("Falha ao ler risk_input: %s", type(exc).__name__)
+        raise OperationalDbUnavailable("risk input unavailable") from exc
+    if row is None:
+        return None
+    raw = _open_enrollment_scalar(row[1], f"acs_patient_risk.risk_input:{row[0]}")
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _linked_device_id(patient_id: str) -> Optional[str]:
+    try:
+        from src.ops.device_link_reads import linked_device_id
+
+        return linked_device_id(patient_id)
+    except Exception:
+        return None

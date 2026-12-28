@@ -22,6 +22,7 @@ BOUND = "BOUND"              # evento de envio correlacionado; SENT postado ao C
 REJECTED = "REJECTED"        # recusa explícita; FAILED postado
 UNCERTAIN = "UNCERTAIN"      # timeout/5xx/resposta estranha; nunca reenviar
 BLOCKED = "BLOCKED"          # conector decidiu não enviar (allowlist, modelo, lease...)
+DEFERRED = "DEFERRED"        # mesmo telefone ainda na janela; nova tentativa depois
 OPEN_STATES = (SENDING, ACCEPTED)
 
 
@@ -102,10 +103,13 @@ class Store:
     def known(self, dispatch_id: str, idempotency_key: str) -> bool:
         with self.engine.connect() as conn:
             row = conn.execute(
-                text("SELECT 1 FROM smc_conn_dispatches WHERE dispatch_id=:d OR idempotency_key=:k"),
+                text("SELECT state FROM smc_conn_dispatches WHERE dispatch_id=:d OR idempotency_key=:k"),
                 {"d": dispatch_id, "k": idempotency_key},
             ).first()
-        return row is not None
+        if row is None:
+            return False
+        # DEFERRED pode voltar na próxima janela; os demais estados não reenviam.
+        return str(row[0]) != DEFERRED
 
     def reserve(self, *, dispatch_id: str, idempotency_key: str, consent_id: str, message_kind: str,
                 template_name: str, phone_hash: str, reply_map: Dict[str, str], lease_until: Optional[str],
@@ -114,6 +118,24 @@ class Store:
         now = iso(utcnow())
         try:
             with self.engine.begin() as conn:
+                existing = conn.execute(
+                    text("SELECT state FROM smc_conn_dispatches WHERE dispatch_id=:d OR idempotency_key=:k"),
+                    {"d": dispatch_id, "k": idempotency_key},
+                ).first()
+                if existing and str(existing[0]) == DEFERRED:
+                    conn.execute(
+                        text(
+                            "UPDATE smc_conn_dispatches SET state=:st, error_code=:err, consent_id=:c, "
+                            "message_kind=:mk, template_name=:t, phone_hash=:ph, reply_map=:rm, "
+                            "lease_until=:lu, updated_at=:now WHERE dispatch_id=:d"
+                        ),
+                        {"d": dispatch_id, "c": consent_id, "mk": message_kind, "t": template_name,
+                         "ph": phone_hash, "st": state, "err": error_code,
+                         "rm": json.dumps(reply_map, ensure_ascii=False), "lu": lease_until, "now": now},
+                    )
+                    return True
+                if existing:
+                    return False
                 conn.execute(
                     text(
                         "INSERT INTO smc_conn_dispatches (dispatch_id, idempotency_key, consent_id, message_kind, "
