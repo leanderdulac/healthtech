@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/). O projeto se
 
 ## [Unreleased]
 
+### Changed
+- **Código curto de vínculo do relógio** — gerar um código novo expira os pendentes anteriores do mesmo paciente (`expires_at` da migração 022, sem coluna nova). A resposta de geração ganha `deep_link` e `share_message` sem PII. `POST /api/v1/wearables/link-codes/redeem` limita tentativas por IP (`RATE_LIMIT_LINK_CODE_REDEEM`). Não há modelo Meta/SM Click aprovado para envio do código; o catálogo `wa-care-v1-2026-12-10` permanece intacto.
+
 ### Added
 - **Lembretes WhatsApp agrupados por horário** — várias medicações no mesmo HH:MM viram uma mensagem (`conteudo` lista as instruções no modelo já aprovado); o limite diário conta horários distintos, não medicação × horário; ativação ACS de paciente polimedicado é atômica.
 - **Conector SM Click** — `deferred_same_recipient` adia e retenta em vez de marcar `FAILED` definitivo.

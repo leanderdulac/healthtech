@@ -40,7 +40,7 @@ saude_responsiva_secure/
 | Autenticação | Header `X-API-Key` com `hmac.compare_digest` (sem prefix matching) |
 | Autorização | Escopos `wearables:write`, `wearables:read`, `admin` |
 | Anti-IDOR | `ALLOWED_PATIENT_IDS` + `require_patient_access` |
-| Rate limit | janela deslizante por path/chave (`RATE_LIMIT_INGEST` default 300/min) |
+| Rate limit | janela deslizante por path/chave (`RATE_LIMIT_INGEST` default 300/min); resgate de código de vínculo por IP (`RATE_LIMIT_LINK_CODE_REDEEM`, default 20/min) |
 | Clinical alerts | subset `clinical_intelligence` via `scripts/sync_secure_vendor.py` (`_vendor_src/`) |
 | Cadastro operacional | subset `ops`: `timestamps`, `patients_routes`, `operational_patients`, `live_devices`, `device_registry`, `device_detail`  |
 | Headers | HSTS (`max-age=31536000; includeSubDomains; preload`), CSP, nosniff, X-Frame-Options, Referrer-Policy |

@@ -236,6 +236,10 @@ def test_acs_generates_link_code(acs_env):
     assert len(body["code"]) == 9 and body["code"][4] == "-"
     compact = body["code"].replace("-", "")
     assert body["qr_payload"] == f"next2u://link?c={compact}"
+    assert body["deep_link"] == body["qr_payload"]
+    assert body["code"] in body["share_message"]
+    assert body["deep_link"] in body["share_message"]
+    assert "Paciente" not in body["share_message"]
     assert body["expires_at"]
     outside = client.post(
         "/api/v1/acs/patients/PAT-B1/link-code",
@@ -262,6 +266,11 @@ def test_higia_generates_link_code_and_rejects_archived(client, enroll_db):
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["patient_id"] == PATIENT
+    compact = body["code"].replace("-", "")
+    assert body["qr_payload"] == f"next2u://link?c={compact}"
+    assert body["deep_link"] == body["qr_payload"]
+    assert "Paciente Ficticio Link" not in body["share_message"]
+    assert body["code"] in body["share_message"]
     expires = datetime.fromisoformat(body["expires_at"])
     delta = expires - datetime.now(timezone.utc)
     assert timedelta(minutes=50) < delta < timedelta(hours=2)
@@ -488,3 +497,173 @@ def test_acs_store_issue_requires_visible_patient(acs_env):
     )
     issued = acs_store.issue_link_code(other, "PAT-B1")
     assert issued["patient_id"] == "PAT-B1"
+    assert issued["deep_link"] == issued["qr_payload"]
+    assert issued["code"] in issued["share_message"]
+
+
+# ------------------------------------------------------------------ invalidação e rate limit
+
+
+def test_new_code_expires_previous_pending_for_same_patient(client):
+    first = _issue(client)
+    other = client.post(f"/api/v1/patients/{OTHER_PATIENT}/link-code", headers=WRITE, json={})
+    assert other.status_code == 201, other.text
+    other_code = other.json()["code"]
+    second = _issue(client)
+    assert second != first
+
+    stale = client.post(
+        "/api/v1/wearables/link-codes/redeem",
+        headers=INGEST,
+        json={"code": first, "device_id": DEVICE},
+    )
+    assert stale.status_code == 410
+    assert _error_code(stale) == "LINK_CODE_EXPIRED"
+
+    still_other = client.post(
+        "/api/v1/wearables/link-codes/redeem",
+        headers=INGEST,
+        json={"code": other_code, "device_id": OTHER_DEVICE},
+    )
+    assert still_other.status_code == 200, still_other.text
+    assert still_other.json()["patient_id"] == OTHER_PATIENT
+
+    fresh = client.post(
+        "/api/v1/wearables/link-codes/redeem",
+        headers=INGEST,
+        json={"code": second, "device_id": DEVICE},
+    )
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["status"] == "LINKED"
+
+
+def test_used_code_stays_used_after_new_generation(client):
+    code = _issue(client)
+    linked = client.post(
+        "/api/v1/wearables/link-codes/redeem",
+        headers=INGEST,
+        json={"code": code, "device_id": DEVICE},
+    )
+    assert linked.status_code == 200
+    _issue(client)
+    reused = client.post(
+        "/api/v1/wearables/link-codes/redeem",
+        headers=INGEST,
+        json={"code": code, "device_id": OTHER_DEVICE},
+    )
+    assert reused.status_code == 410
+    assert _error_code(reused) == "LINK_CODE_USED"
+
+
+def test_acs_new_code_expires_previous(acs_env):
+    client, _ = acs_env
+    link_codes.clear_memory()
+    overrides.clear_memory()
+    first = client.post(
+        "/api/v1/acs/patients/PAT-T1/link-code",
+        json={},
+        headers=_h(idem="ACS-LINK-B-EXP-1"),
+    )
+    second = client.post(
+        "/api/v1/acs/patients/PAT-T1/link-code",
+        json={},
+        headers=_h(idem="ACS-LINK-B-EXP-2"),
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    with pytest.raises(link_codes.LinkCodeError) as exc:
+        link_codes.redeem_link_code(
+            code=first.json()["code"],
+            device_id=DEVICE,
+            created_by="test",
+        )
+    assert exc.value.status == 410
+    assert exc.value.code == "LINK_CODE_EXPIRED"
+    redeemed = link_codes.redeem_link_code(
+        code=second.json()["code"],
+        device_id=DEVICE,
+        created_by="test",
+    )
+    assert redeemed["status"] == "LINKED"
+
+
+def test_memory_new_code_expires_previous(monkeypatch):
+    monkeypatch.setattr(link_codes, "_engine", lambda: None)
+    link_codes.clear_memory()
+    overrides.clear_memory()
+    first = link_codes.generate_link_code(patient_id=PATIENT, created_by="test", ttl_hours=2)
+    second = link_codes.generate_link_code(patient_id=PATIENT, created_by="test", ttl_hours=2)
+    monkeypatch.setattr(link_codes, "_patient_status", lambda pid: "active")
+    with pytest.raises(link_codes.LinkCodeError) as exc:
+        link_codes.redeem_link_code(code=first["code"], device_id=DEVICE, created_by="test")
+    assert exc.value.code == "LINK_CODE_EXPIRED"
+    redeemed = link_codes.redeem_link_code(code=second["code"], device_id=DEVICE, created_by="test")
+    assert redeemed["status"] == "LINKED"
+    overrides.clear_memory()
+    link_codes.clear_memory()
+
+
+def test_redeem_rate_limit_is_per_ip(enroll_db, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_LINK_CODE_REDEEM", "3/minute")
+    get_settings.cache_clear()
+    _reset_limits()
+    app = create_app()
+    with TestClient(app) as limited:
+        code = _issue(limited)
+        ip_a = {**INGEST, "X-Forwarded-For": "198.51.100.1, 203.0.113.10"}
+        ip_b = {**INGEST, "X-Forwarded-For": "203.0.113.20"}
+        for _ in range(3):
+            miss = limited.post(
+                "/api/v1/wearables/link-codes/redeem",
+                headers=ip_a,
+                json={"code": "ZZZZ-ZZZZ", "device_id": DEVICE},
+            )
+            assert miss.status_code == 404
+        blocked = limited.post(
+            "/api/v1/wearables/link-codes/redeem",
+            headers=ip_a,
+            json={"code": code, "device_id": DEVICE},
+        )
+        assert blocked.status_code == 429, blocked.text
+        assert _error_code(blocked) == "LINK_CODE_REDEEM_RATE_LIMITED"
+        assert "Aguarde" in str(blocked.json())
+        other_ip = limited.post(
+            "/api/v1/wearables/link-codes/redeem",
+            headers=ip_b,
+            json={"code": code, "device_id": DEVICE},
+        )
+        assert other_ip.status_code == 200, other_ip.text
+        assert other_ip.json()["status"] == "LINKED"
+    _reset_limits()
+    get_settings.cache_clear()
+
+
+def test_client_ip_uses_rightmost_trusted_hop():
+    from starlette.requests import Request
+
+    from app.security.rate_limit import client_ip_for_request
+
+    settings = get_settings()
+
+    def _req(headers, client_host="10.0.0.1"):
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/v1/wearables/link-codes/redeem",
+            "raw_path": b"/api/v1/wearables/link-codes/redeem",
+            "query_string": b"",
+            "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+            "client": (client_host, 1234),
+            "server": ("test", 80),
+        }
+        return Request(scope)
+
+    spoofed = _req({"X-Forwarded-For": "198.51.100.9, 203.0.113.10"})
+    assert client_ip_for_request(spoofed, settings) == "203.0.113.10"
+    direct = _req({})
+    assert client_ip_for_request(direct, settings) == "10.0.0.1"
+    junk = _req({"X-Forwarded-For": "not-an-ip"})
+    assert client_ip_for_request(junk, settings) == "10.0.0.1"
